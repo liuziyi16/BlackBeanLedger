@@ -261,23 +261,35 @@ export class SyncService {
     return r.ok;
   }
 
-  /** 只校验配置是否可用（设置页"测试连接"用） */
+  /**
+   * 只校验配置是否可用（设置页"测试连接"用）
+   *
+   * 不要用 /health 探针：CF Tunnel 只把 /add* 转发给本服务，裸 /health 会落到
+   * NocoDB 上返回 404，导致"立即同步能通、测试连接必失败"。
+   * 这里直接用 /add/cats —— 一次请求同时验证 域名可达 + API Key 正确 + 服务端就绪。
+   */
   async testConnection(context: common.Context): Promise<string> {
     await this.config.init(context);
     if (!this.config.isReady()) {
       return '请先填写服务器地址和 API Key';
     }
     const client: NocoClient = new NocoClient(this.config.getServerUrl(), this.config.getApiKey());
-    const ok: boolean = await client.health();
-    if (!ok) {
-      return '连不上服务器，请检查地址是否正确';
-    }
     try {
       const cats: string[] = await client.cats();
-      return `连接成功，服务端 ${cats.length} 个分类`;
+      if (cats.length > 0) {
+        return `连接成功，服务端 ${cats.length} 个分类`;
+      }
+      return '连接成功（服务端未下发分类，检查 /cats 是否正常）';
     } catch (e) {
       const err = e as Error;
-      return `健康检查通过，但 API Key 可能不对：${err.message}`;
+      const msg: string = err.message !== undefined && err.message !== null ? err.message : '';
+      if (msg.indexOf('HTTP 401') >= 0 || msg.indexOf('HTTP 403') >= 0) {
+        return '地址通了，但 API Key 不对（服务端拒绝访问）';
+      }
+      if (msg.indexOf('HTTP 404') >= 0) {
+        return '连上了，但路径不对：确认地址填的是旁路服务域名（不要带 /add 后缀）';
+      }
+      return `连接失败：${msg}。请检查服务器地址与网络`;
     }
   }
 }

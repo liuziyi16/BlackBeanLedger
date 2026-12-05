@@ -1,4 +1,4 @@
-import { router } from '@kit.ArkUI';
+import { router, promptAction } from '@kit.ArkUI';
 import { Record } from '../model/RecordModel';
 import { RecordDatabase } from '../database/RecordDatabase';
 import { DateUtil } from '../utils/DateUtil';
@@ -11,6 +11,7 @@ import { SyncService } from '../common/SyncService';
 @Observed
 class RecordGroup {
   dateLabel: string = '';
+  datePart: string = '';
   records: Record[] = [];
 }
 
@@ -28,7 +29,7 @@ class RecordGroupDataSource implements IDataSource {
   }
 
   setData(groups: RecordGroup[]): void {
-    this.groups = groups
+    this.groups = groups;
     this.notifyDataReload();
   }
 
@@ -69,10 +70,23 @@ struct Index {
   @State isEmpty: boolean = false;
   @State currentTabIndex: number = 0;
   @State private dataVersion: number = 0;
+  /** 搜索关键词（金额 / 分类项目 / 明细 / 备注 / 日期） */
+  @State searchText: string = '';
+  @State searchMode: boolean = false;
+  /** 搜索命中的记录条数 */
+  @State resultCount: number = 0;
+  /** 最近一次通过日期选择器定位到的日期（YYYY-MM-DD），用于分组头高亮 */
+  @State selectedDate: string = '';
+
   private db: RecordDatabase = RecordDatabase.getInstance();
   private dataSource: RecordGroupDataSource = new RecordGroupDataSource();
+  private listScroller: Scroller = new Scroller();
   private tabTitles: string[] = ['明细', '统计'];
   private pollTimer: number = -1;
+  /** 全量记录缓存 —— 搜索只做内存过滤，不重复查库 */
+  private allRecords: Record[] = [];
+  /** 与 LazyForEach 分组一一对应的日期键，用于 scrollToIndex 定位 */
+  private groupDateParts: string[] = [];
   private addDialogController: CustomDialogController = new CustomDialogController({
     builder: AddRecordDialog({
       onSaved: () => {
@@ -86,7 +100,6 @@ struct Index {
   });
 
   aboutToAppear(): void {
-    // 重新创建 dialogController，绑定正确的 this 上下文
     this.addDialogController = new CustomDialogController({
       builder: AddRecordDialog({
         onSaved: () => {
@@ -134,16 +147,11 @@ struct Index {
     }
   }
 
-  /**
-   * 记账弹窗保存成功后的回调
-   */
   async onRecordSaved(): Promise<void> {
     await this.loadData();
   }
 
-  /**
-   * 加载统计数据与记录列表
-   */
+  /** 加载统计数据与记录列表 */
   async loadData(): Promise<void> {
     try {
       const currentYM = DateUtil.getCurrentYearMonth();
@@ -151,26 +159,65 @@ struct Index {
       const month: number = currentYM.month;
       this.monthTitle = `${year}年${String(month).padStart(2, '0')}月`;
 
-      // 使用 getMonthStats 一次性获取月度统计
       const stats = await this.db.getMonthStats(year, month);
       this.monthlyIncome = stats.totalIncome;
       this.monthlyExpense = stats.totalExpense;
       this.monthlyBalance = this.monthlyIncome - this.monthlyExpense;
 
-      // 加载全部记录并分组，dataVersion 递增使 LazyForEach 键值变化触发刷新
-      const allRecords: Record[] = await this.db.getAllRecords();
-      const groups: RecordGroup[] = this.groupRecordsByDate(allRecords);
-      this.dataSource.setData(groups);
-      this.dataVersion++;
-      this.isEmpty = groups.length === 0;
+      this.allRecords = await this.db.getAllRecords();
+      this.applyFilter();
     } catch (err) {
       console.error(`首页数据加载失败: ${JSON.stringify(err)}`);
     }
   }
 
+  /** 按当前搜索词过滤 → 分组 → 刷新列表（不查库，纯内存） */
+  private applyFilter(): void {
+    const q: string = this.searchText.trim().toLowerCase();
+    let list: Record[] = this.allRecords;
+    if (q.length > 0) {
+      list = this.allRecords.filter((r: Record): boolean => this.matchRecord(r, q));
+    }
+    const groups: RecordGroup[] = this.groupRecordsByDate(list);
+    const parts: string[] = [];
+    for (const g of groups) {
+      parts.push(g.datePart);
+    }
+    this.groupDateParts = parts;
+    this.resultCount = list.length;
+    this.dataSource.setData(groups);
+    this.dataVersion++;
+    this.isEmpty = groups.length === 0;
+  }
+
   /**
-   * 将记录按日期分组
+   * 一条记录是否命中搜索词
+   * 支持：分类项目名、明细、备注、金额、日期
    */
+  private matchRecord(r: Record, q: string): boolean {
+    const label: string = categoryLabel(r.category);
+    if (label.toLowerCase().indexOf(q) >= 0) {
+      return true;
+    }
+    if (r.category !== undefined && r.category !== null && r.category.toLowerCase().indexOf(q) >= 0) {
+      return true;
+    }
+    if (r.detail !== undefined && r.detail !== null && r.detail.toLowerCase().indexOf(q) >= 0) {
+      return true;
+    }
+    if (r.note !== undefined && r.note !== null && r.note.toLowerCase().indexOf(q) >= 0) {
+      return true;
+    }
+    if (r.amount.toFixed(2).indexOf(q) >= 0) {
+      return true;
+    }
+    if (r.date !== undefined && r.date !== null && r.date.toLowerCase().indexOf(q) >= 0) {
+      return true;
+    }
+    return false;
+  }
+
+  /** 将记录按日期分组（已按时间倒序） */
   private groupRecordsByDate(records: Record[]): RecordGroup[] {
     const groupMap: Map<string, Record[]> = new Map();
     for (const record of records) {
@@ -183,6 +230,7 @@ struct Index {
     const groups: RecordGroup[] = [];
     groupMap.forEach((recs: Record[], datePart: string) => {
       const group: RecordGroup = new RecordGroup();
+      group.datePart = datePart;
       group.dateLabel = DateUtil.formatDateDisplay(datePart);
       group.records = recs;
       groups.push(group);
@@ -190,9 +238,7 @@ struct Index {
     return groups;
   }
 
-  /**
-   * 下拉刷新
-   */
+  /** 下拉刷新 */
   async onRefresh(): Promise<void> {
     this.isRefreshing = true;
     await this.loadData();
@@ -201,47 +247,82 @@ struct Index {
     }, 500);
   }
 
+  /** "YYYY-MM-DD" → Date（不用 new Date(str) 以避免各版本解析差异） */
+  private toDate(ds: string): Date {
+    const parts: string[] = ds.split('-');
+    if (parts.length === 3) {
+      return new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]));
+    }
+    return new Date();
+  }
+
+  /** 打开日期选择器 */
+  private openDatePicker(): void {
+    const selected: Date = this.selectedDate.length > 0 ? this.toDate(this.selectedDate) : new Date();
+    this.getUIContext().showDatePickerDialog({
+      start: new Date(2000, 0, 1),
+      end: new Date(2100, 11, 31),
+      selected: selected,
+      onDateAccept: (value: Date) => {
+        this.jumpToDate(value);
+      }
+    });
+  }
+
+  /** 跳转到指定日期的分组 */
+  private jumpToDate(d: Date): void {
+    const key: string = DateUtil.formatDate(d);
+    const idx: number = this.groupDateParts.indexOf(key);
+    if (idx >= 0) {
+      this.selectedDate = key;
+      this.listScroller.scrollToIndex(idx, true, ScrollAlign.START);
+      promptAction.showToast({ message: `已定位到 ${DateUtil.formatDateDisplay(key)}`, duration: 1500 });
+    } else {
+      this.selectedDate = '';
+      promptAction.showToast({
+        message: `${DateUtil.formatDateDisplay(key)} 没有记账记录`,
+        duration: 2000
+      });
+    }
+  }
+
   build() {
     Tabs({ index: this.currentTabIndex }) {
       // Tab 0: 明细
       TabContent() {
         Stack({ alignContent: Alignment.Bottom }) {
           Column() {
-            // 月份标题
-            Row() {
-              Text(this.monthTitle)
-                .fontSize(18)
-                .fontWeight(FontWeight.Bold)
-                .fontColor($r('app.color.text_primary'))
-                .layoutWeight(1);
+            // 顶部：可点日期 + 搜索 + 设置
+            this.buildTitleBar();
 
-              Button() {
-                Text('⚙️')
-                  .fontSize(20);
-              }
-              .type(ButtonType.Circle)
-              .backgroundColor(Color.Transparent)
-              .width(40).height(40)
-              .onClick(() => {
-                router.pushUrl({ url: 'pages/SettingsPage' });
-              });
+            // 搜索栏（开启搜索时出现）
+            if (this.searchMode) {
+              this.buildSearchBar();
             }
-            .width('100%')
-            .padding({ left: 16, top: 16, bottom: 12 });
 
-            // 黑色统计卡片
-            this.buildStatsCard();
+            // 黑色统计卡片（搜索时隐藏，把空间留给结果）
+            if (!this.searchMode) {
+              this.buildStatsCard();
+            } else {
+              Row() {
+                Text(`共 ${this.resultCount} 条匹配`)
+                  .fontSize(12)
+                  .fontColor($r('app.color.text_secondary'));
+              }
+              .width('100%')
+              .padding({ left: 16, right: 16, bottom: 8 });
+            }
 
             // 记录列表
             Refresh({ refreshing: $$this.isRefreshing }) {
-              List() {
+              List({ scroller: this.listScroller }) {
                 if (this.isEmpty) {
                   ListItem() {
                     this.buildEmptyState();
                   }
                 }
                 LazyForEach(this.dataSource, (group: RecordGroup, groupIndex: number) => {
-                  ListItemGroup({ header: this.buildGroupHeader(group.dateLabel) }) {
+                  ListItemGroup({ header: this.buildGroupHeader(group.dateLabel, group.datePart) }) {
                     ForEach(group.records, (record: Record, recordIndex: number) => {
                       ListItem() {
                         this.buildRecordRow(record);
@@ -254,7 +335,7 @@ struct Index {
                       })
                     }, (record: Record) => record.id.toString())
                   }
-                }, (group: RecordGroup, groupIndex: number) => `${this.dataVersion}_${groupIndex}`)
+                }, (group: RecordGroup, groupIndex: number) => `${this.dataVersion}_${groupIndex}_${group.datePart}`)
               }
               .width('100%')
               .layoutWeight(1)
@@ -269,7 +350,7 @@ struct Index {
           .width('100%')
           .height('100%')
 
-          // 黑色圆形加号按钮（底部居中悬浮）
+          // 黑色圆形加号按钮
           Button() {
             Text('+')
               .fontSize(32)
@@ -305,13 +386,94 @@ struct Index {
     .height('100%')
   }
 
-  /**
-   * 黑色渐变统计卡片
-   */
+  /** 顶部标题栏：左侧日期可点开选择器，右侧搜索 / 设置 */
+  @Builder
+  buildTitleBar() {
+    Row() {
+      Row() {
+        Text(this.monthTitle)
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary'));
+        Text('🗓')
+          .fontSize(13)
+          .margin({ left: 6 });
+      }
+      .layoutWeight(1)
+      .height(40)
+      .alignItems(VerticalAlign.Center)
+      .onClick(() => {
+        this.openDatePicker();
+      })
+
+      Button() {
+        Text(this.searchMode ? '✕' : '🔍')
+          .fontSize(this.searchMode ? 18 : 17);
+      }
+      .type(ButtonType.Circle)
+      .backgroundColor(Color.Transparent)
+      .width(40)
+      .height(40)
+      .onClick(() => {
+        this.searchMode = !this.searchMode;
+        if (!this.searchMode) {
+          this.searchText = '';
+          this.selectedDate = '';
+          this.applyFilter();
+        }
+      })
+
+      Button() {
+        Text('⚙️')
+          .fontSize(19);
+      }
+      .type(ButtonType.Circle)
+      .backgroundColor(Color.Transparent)
+      .width(40)
+      .height(40)
+      .onClick(() => {
+        router.pushUrl({ url: 'pages/SettingsPage' });
+      })
+    }
+    .width('100%')
+    .padding({ left: 16, right: 8, top: 16, bottom: 10 })
+  }
+
+  /** 搜索输入栏 */
+  @Builder
+  buildSearchBar() {
+    Row() {
+      TextInput({ text: this.searchText, placeholder: '搜索金额 / 项目 / 明细 / 备注' })
+        .layoutWeight(1)
+        .height(40)
+        .fontSize(14)
+        .backgroundColor($r('app.color.card_background'))
+        .borderRadius(20)
+        .padding({ left: 16, right: 16 })
+        .onChange((v: string) => {
+          this.searchText = v;
+          this.applyFilter();
+        });
+
+      if (this.searchText.length > 0) {
+        Text('清空')
+          .fontSize(14)
+          .fontColor($r('app.color.accent_orange'))
+          .margin({ left: 12 })
+          .onClick(() => {
+            this.searchText = '';
+            this.applyFilter();
+          });
+      }
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, bottom: 10 });
+  }
+
+  /** 黑色渐变统计卡片 */
   @Builder
   buildStatsCard() {
     Stack() {
-      // 渐变背景
       Column()
         .width('100%')
         .height(140)
@@ -321,9 +483,7 @@ struct Index {
           colors: [[$r('app.color.dark_card_gradient_start'), 0], [$r('app.color.dark_card_background'), 1]]
         });
 
-      // 内容层
       Column() {
-        // 本月结余 - 大号数字
         Text('¥' + this.formatAmount(this.monthlyBalance))
           .fontSize(36)
           .fontWeight(FontWeight.Bold)
@@ -331,9 +491,7 @@ struct Index {
           .fontFamily('HarmonyOS Sans')
           .margin({ bottom: 12 });
 
-        // 收入支出行
         Row() {
-          // 本月收入
           Column() {
             Text('收入')
               .fontSize(12)
@@ -348,7 +506,6 @@ struct Index {
 
           Blank();
 
-          // 本月支出
           Column() {
             Text('支出')
               .fontSize(12)
@@ -372,26 +529,32 @@ struct Index {
     .padding({ left: 16, right: 16, bottom: 12 })
   }
 
-  /**
-   * 分组头部
-   */
+  /** 分组头部（被日期选择器定位到的那天高亮） */
   @Builder
-  buildGroupHeader(label: string) {
-    Text(label)
-      .fontSize(13)
-      .fontColor($r('app.color.text_secondary'))
-      .fontWeight(FontWeight.Medium)
-      .padding({ left: 16, top: 14, bottom: 6 })
-      .backgroundColor($r('app.color.page_background'))
+  buildGroupHeader(label: string, datePart: string) {
+    Row() {
+      Text(label)
+        .fontSize(13)
+        .fontColor(datePart === this.selectedDate ?
+          $r('app.color.accent_orange') : $r('app.color.text_secondary'))
+        .fontWeight(datePart === this.selectedDate ? FontWeight.Bold : FontWeight.Medium);
+      if (datePart === this.selectedDate) {
+        Text('📍 已定位')
+          .fontSize(11)
+          .fontColor($r('app.color.accent_orange'))
+          .margin({ left: 8 });
+      }
+    }
+    .width('100%')
+    .padding({ left: 16, top: 14, bottom: 6 })
+    .backgroundColor(datePart === this.selectedDate ?
+      $r('app.color.category_bg_selected') : $r('app.color.page_background'))
   }
 
-  /**
-   * 单条记录行
-   */
+  /** 单条记录行 */
   @Builder
   buildRecordRow(record: Record) {
     Row() {
-      // 分类图标（Emoji）
       Stack() {
         Text(getCategoryIcon(record.category, record.type))
           .fontSize(22);
@@ -404,7 +567,6 @@ struct Index {
         $r('app.color.category_bg_income'))
       .margin({ right: 12 });
 
-      // 分类名和备注
       Column() {
         Text(categoryLabel(record.category))
           .fontSize(16)
@@ -421,7 +583,6 @@ struct Index {
                 .flexShrink(1);
             }
             if (record.detail !== undefined && record.detail !== null && record.detail.length > 0) {
-              // 明细跟在备注后面，灰色小字，不换行不撑破
               Text(`·${record.detail}`)
                 .fontSize(12)
                 .fontColor($r('app.color.text_light'))
@@ -438,7 +599,6 @@ struct Index {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1);
 
-      // 金额
       Text(`${record.type === 'expense' ? '-' : '+'}¥${record.amount.toFixed(2)}`)
         .fontSize(18)
         .fontWeight(FontWeight.Bold)
@@ -453,22 +613,22 @@ struct Index {
     .alignItems(VerticalAlign.Center)
   }
 
-  /**
-   * 空状态
-   */
+  /** 空状态（区分"没有记录"与"搜不到") */
   @Builder
   buildEmptyState() {
     Column() {
-      Text('📋')
+      Text(this.searchText.trim().length > 0 ? '🔍' : '📋')
         .fontSize(56)
         .margin({ bottom: 16 });
-      Text('暂无记录')
+      Text(this.searchText.trim().length > 0 ? '没有匹配的记录' : '暂无记录')
         .fontSize(16)
         .fontColor($r('app.color.text_secondary'))
         .margin({ bottom: 4 });
-      Text('点击右下角 + 按钮开始记账')
+      Text(this.searchText.trim().length > 0 ?
+        '换个关键词试试，支持金额、项目、明细、备注' : '点击右下角 + 按钮开始记账')
         .fontSize(14)
-        .fontColor($r('app.color.text_light'));
+        .fontColor($r('app.color.text_light'))
+        .textAlign(TextAlign.Center);
     }
     .width('100%')
     .height(300)
@@ -476,9 +636,7 @@ struct Index {
     .alignItems(HorizontalAlign.Center)
   }
 
-  /**
-   * 格式化金额（千分位）
-   */
+  /** 格式化金额（千分位） */
   private formatAmount(amount: number): string {
     const absAmount: number = Math.abs(amount);
     const parts: string[] = absAmount.toFixed(2).split('.');

@@ -1,5 +1,4 @@
 import { http } from '@kit.NetworkKit';
-import { BusinessError } from '@kit.BasicServicesKit';
 
 /** 服务端返回的一条记录 */
 export interface RemoteRecord {
@@ -149,8 +148,10 @@ export class NocoClient {
       const options: http.HttpRequestOptions = {
         method: method,
         header: header,
-        connectTimeout: 12000,
-        readTimeout: 20000,
+        // sidecar 冷缓存（重启后首次查 NocoDB 元数据）实测要 20s+，
+        // 阅读超时留足余量，避免"测试连接/首次同步"被误判为连不上。
+        connectTimeout: 15000,
+        readTimeout: 45000,
         expectDataType: http.HttpDataType.STRING
       };
       if (body.length > 0) {
@@ -170,18 +171,6 @@ export class NocoClient {
       return text;
     } finally {
       req.destroy();
-    }
-  }
-
-  /** 健康检查 */
-  async health(): Promise<boolean> {
-    try {
-      const text: string = await this.request(this.baseUrl + '/health', http.RequestMethod.GET, '');
-      return text.indexOf('"ok": true') >= 0 || text.indexOf('"ok":true') >= 0;
-    } catch (e) {
-      const err = e as BusinessError;
-      console.error(`NocoClient.health 失败: ${err.message}`);
-      return false;
     }
   }
 
