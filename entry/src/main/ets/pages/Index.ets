@@ -99,6 +99,17 @@ struct Index {
     cornerRadius: 20
   });
 
+  private dateDialogController: CustomDialogController = new CustomDialogController({
+    builder: DatePickDialog({
+      onAccept: (d: Date) => {
+      }
+    }),
+    autoCancel: true,
+    alignment: DialogAlignment.Center,
+    customStyle: true,
+    cornerRadius: 16
+  });
+
   aboutToAppear(): void {
     this.addDialogController = new CustomDialogController({
       builder: AddRecordDialog({
@@ -110,6 +121,18 @@ struct Index {
       alignment: DialogAlignment.Bottom,
       customStyle: true,
       cornerRadius: 20
+    });
+    this.dateDialogController = new CustomDialogController({
+      builder: DatePickDialog({
+        initial: this.selectedDate.length > 0 ? this.toDate(this.selectedDate) : new Date(),
+        onAccept: (d: Date) => {
+          this.jumpToDate(d);
+        }
+      }),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      customStyle: true,
+      cornerRadius: 16
     });
     this.loadData();
   }
@@ -256,17 +279,9 @@ struct Index {
     return new Date();
   }
 
-  /** 打开日期选择器 */
+  /** 打开日期选择器（自绘弹窗，只用 DatePicker 基础组件，无 API 版本风险） */
   private openDatePicker(): void {
-    const selected: Date = this.selectedDate.length > 0 ? this.toDate(this.selectedDate) : new Date();
-    this.getUIContext().showDatePickerDialog({
-      start: new Date(2000, 0, 1),
-      end: new Date(2100, 11, 31),
-      selected: selected,
-      onDateAccept: (value: Date) => {
-        this.jumpToDate(value);
-      }
-    });
+    this.dateDialogController.open();
   }
 
   /** 跳转到指定日期的分组 */
@@ -275,7 +290,10 @@ struct Index {
     const idx: number = this.groupDateParts.indexOf(key);
     if (idx >= 0) {
       this.selectedDate = key;
-      this.listScroller.scrollToIndex(idx, true, ScrollAlign.START);
+      // 分组头高亮依赖 key 变化，滚动放到下一帧更可靠
+      setTimeout(() => {
+        this.listScroller.scrollToIndex(idx, true, ScrollAlign.START);
+      }, 80);
       promptAction.showToast({ message: `已定位到 ${DateUtil.formatDateDisplay(key)}`, duration: 1500 });
     } else {
       this.selectedDate = '';
@@ -335,7 +353,8 @@ struct Index {
                       })
                     }, (record: Record) => record.id.toString())
                   }
-                }, (group: RecordGroup, groupIndex: number) => `${this.dataVersion}_${groupIndex}_${group.datePart}`)
+                }, (group: RecordGroup, groupIndex: number) =>
+                    `${this.dataVersion}_${groupIndex}_${group.datePart}_${this.selectedDate}`)
               }
               .width('100%')
               .layoutWeight(1)
@@ -667,5 +686,73 @@ struct AddRecordDialog {
     .height('80%')
     .borderRadius({ topLeft: 20, topRight: 20 })
     .backgroundColor($r('app.color.page_background'))
+  }
+}
+
+/**
+ * 日期选择弹窗
+ *
+ * 只用 DatePicker 基础组件（API 8+ 稳定），不依赖 UIContext.showDatePickerDialog，
+ * 避免不同 SDK 版本的接口差异导致编译失败。
+ */
+@CustomDialog
+struct DatePickDialog {
+  controller: CustomDialogController;
+  initial?: Date;
+  onAccept?: (d: Date) => void;
+  @State picked: Date = new Date();
+
+  aboutToAppear(): void {
+    if (this.initial !== undefined && this.initial !== null) {
+      this.picked = this.initial;
+    }
+  }
+
+  build() {
+    Column() {
+      Row() {
+        Text('取消')
+          .fontSize(15)
+          .fontColor($r('app.color.text_secondary'))
+          .layoutWeight(1)
+          .textAlign(TextAlign.Start)
+          .onClick(() => {
+            this.controller.close();
+          });
+        Text('选择日期')
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary'))
+          .layoutWeight(1)
+          .textAlign(TextAlign.Center);
+        Text('确定')
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.accent_orange'))
+          .layoutWeight(1)
+          .textAlign(TextAlign.End)
+          .onClick(() => {
+            this.onAccept?.(this.picked);
+            this.controller.close();
+          });
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 16, bottom: 8 });
+
+      DatePicker({
+        start: new Date(2000, 0, 1),
+        end: new Date(2100, 11, 31),
+        selected: this.picked
+      })
+        .onDateChange((value: Date) => {
+          this.picked = value;
+        })
+        .width('100%')
+        .height(210)
+        .margin({ bottom: 8 });
+    }
+    .width('92%')
+    .backgroundColor($r('app.color.card_background'))
+    .borderRadius(16)
   }
 }
