@@ -1,4 +1,5 @@
 import { CategoryItem } from '../constants/CategoryConstants';
+import { CategoryStore } from '../common/CategoryStore';
 
 /**
  * 分类宫格选择器（4 列）
@@ -7,6 +8,8 @@ import { CategoryItem } from '../constants/CategoryConstants';
 export struct CategoryGrid {
   @Prop categories: CategoryItem[] = [];
   @Link selectedCategory: string;
+  /** 颜色版本号：父页面同步后递增，触发宫格重画（ArkUI 不会因为静态数据变了自动重渲染） */
+  @Prop colorVersion: number = 0;
 
   build() {
     Column() {
@@ -36,7 +39,7 @@ export struct CategoryGrid {
         .fontSize(13)
         .fontColor(this.selectedCategory === item.name ?
           $r('app.color.category_text_selected') :
-          $r('app.color.category_text_unselected'))
+          $r('app.color.text_medium'))
         .fontWeight(this.selectedCategory === item.name ? FontWeight.Medium : FontWeight.Normal)
         .margin({ top: 8 });
     }
@@ -47,7 +50,7 @@ export struct CategoryGrid {
     .borderRadius(12)
     .backgroundColor(this.selectedCategory === item.name ?
       $r('app.color.category_bg_selected') :
-      $r('app.color.page_background'))
+      (CategoryStore.getInstance().getCatColor(item.name) ?? $r('app.color.page_background')))
     .border({
       width: this.selectedCategory === item.name ? 1.5 : 0,
       color: $r('app.color.accent_orange')

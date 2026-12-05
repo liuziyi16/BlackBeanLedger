@@ -80,6 +80,10 @@ export interface CatsDetail {
   expense: string[];
   /** 「新明细」单选字段的选项（服务端下发，App 不写死） */
   detail: string[];
+  /** 选项颜色：{选项名: '#rrggbb'}，老服务端不返回时缺省 */
+  color_cat?: Record<string, string>;
+  color_detail?: Record<string, string>;
+  color_flag?: Record<string, string>;
 }
 
 /** 轻量版本探针返回 */

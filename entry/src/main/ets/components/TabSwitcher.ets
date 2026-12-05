@@ -5,6 +5,9 @@
 export struct TabSwitcher {
   @Prop currentType: 'expense' | 'income' = 'expense';
   onChange?: (type: 'expense' | 'income') => void;
+  /** NocoDB「收支」选项配的颜色（#rrggbb）；空串表示没配，用原有高亮色兜底 */
+  @Prop incomeColor: string = '';
+  @Prop expenseColor: string = '';
 
   build() {
     Row() {
@@ -25,6 +28,10 @@ export struct TabSwitcher {
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Center)
+      .borderRadius(12)
+      .margin({ left: 6, right: 6, top: 6, bottom: 6 })
+      .backgroundColor(this.currentType === 'expense' && this.expenseColor.length > 0 ?
+        this.expenseColor : Color.Transparent)
       .onClick(() => this.onChange?.('expense'));
 
       // 收入 Tab
@@ -44,6 +51,10 @@ export struct TabSwitcher {
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Center)
+      .borderRadius(12)
+      .margin({ left: 6, right: 6, top: 6, bottom: 6 })
+      .backgroundColor(this.currentType === 'income' && this.incomeColor.length > 0 ?
+        this.incomeColor : Color.Transparent)
       .onClick(() => this.onChange?.('income'));
     }
     .width('100%')

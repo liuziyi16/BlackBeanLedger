@@ -216,7 +216,8 @@ export struct AddRecordContent {
 
   /**
    * 明细的一个选项（胶囊）。空串代表「无」。
-   * 选中态沿用分类宫格的写法：底色 + 橙色描边 + 加粗。
+   * 选中态沿用分类宫格的写法：底色 + 橙色描边 + 加粗（交互语义优先）。
+   * 未选中态用 NocoDB 里「新明细」选项配的底色，没配就退回页面灰。
    */
   @Builder
   buildDetailChip(name: string) {
@@ -224,13 +225,13 @@ export struct AddRecordContent {
       .fontSize(13)
       .fontColor(this.selectedDetail === name ?
         $r('app.color.category_text_selected') :
-        $r('app.color.category_text_unselected'))
+        $r('app.color.text_medium'))
       .fontWeight(this.selectedDetail === name ? FontWeight.Medium : FontWeight.Normal)
       .padding({ left: 14, right: 14, top: 8, bottom: 8 })
       .borderRadius(12)
       .backgroundColor(this.selectedDetail === name ?
         $r('app.color.category_bg_selected') :
-        $r('app.color.page_background'))
+        (CategoryStore.getInstance().getDetailColor(name) ?? $r('app.color.page_background')))
       .border({
         width: this.selectedDetail === name ? 1.5 : 0,
         color: $r('app.color.accent_orange')
@@ -247,7 +248,9 @@ export struct AddRecordContent {
           // Tab 切换
           TabSwitcher({
             currentType: this.currentType,
-            onChange: (type: 'expense' | 'income') => this.switchTab(type)
+            onChange: (type: 'expense' | 'income') => this.switchTab(type),
+            incomeColor: CategoryStore.getInstance().getFlagColor('收入') ?? '',
+            expenseColor: CategoryStore.getInstance().getFlagColor('支出') ?? ''
           });
 
           // 金额展示
@@ -261,7 +264,8 @@ export struct AddRecordContent {
           // 分类宫格
           CategoryGrid({
             categories: getCategoriesByType(this.currentType),
-            selectedCategory: $selectedCategory
+            selectedCategory: $selectedCategory,
+            colorVersion: this.detailVersion
           });
 
           Divider().color($r('app.color.divider')).margin({ left: 16, right: 16 });

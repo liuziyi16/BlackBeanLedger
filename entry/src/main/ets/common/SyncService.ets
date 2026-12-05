@@ -84,7 +84,9 @@ export class SyncService {
         const incCats: string[] = detail.income !== undefined && detail.income !== null ? detail.income : [];
         const detCats: string[] = detail.detail !== undefined && detail.detail !== null ? detail.detail : [];
         const allCats: string[] = detail.full !== undefined && detail.full !== null ? detail.full : [];
-        await this.categoryStore.apply(expCats, incCats, detCats, allCats);
+        // 颜色是旁路字段：老服务端不返回时是 undefined，apply 内部按「空即保留」处理
+        await this.categoryStore.apply(expCats, incCats, detCats, allCats,
+          detail.color_detail, detail.color_cat, detail.color_flag);
       } catch (e) {
         // 分类刷新失败不影响记账与同步
       }
