@@ -1,0 +1,283 @@
+import { common } from '@kit.AbilityKit';
+import { RecordDatabase } from '../database/RecordDatabase';
+import { InsertRecord, Record, PendingDelete } from '../model/RecordModel';
+import { SyncConfig } from './SyncConfig';
+import { NocoClient, ListResult, PushItem, PushResult, RemoteRecord, PushItemResult, CatsDetail, RevInfo } from './NocoClient';
+import { CategoryStore } from './CategoryStore';
+import { normalizeCategory } from '../constants/CategoryConstants';
+
+/** 一次同步的结果 */
+export interface SyncResult {
+  ok: boolean;
+  pushed: number;
+  pulled: number;
+  skipped: number;
+  message: string;
+}
+
+/**
+ * 同步编排：本地为主 + 推拉
+ *
+ * 顺序很关键：先推删除 → 再推新增/修改 → 最后拉取。
+ * 这样拉取时服务端已经包含本地刚推的数据，不会把本地新记录判成"远端缺失"。
+ *
+ * 冲突策略：本地 dirty=1 的记录永不被远端覆盖（用户刚记的不能丢）。
+ */
+export class SyncService {
+  private static instance: SyncService | null = null;
+  private db: RecordDatabase = RecordDatabase.getInstance();
+  private config: SyncConfig = SyncConfig.getInstance();
+  private categoryStore: CategoryStore = CategoryStore.getInstance();
+  private running: boolean = false;
+
+  private constructor() {
+  }
+
+  static getInstance(): SyncService {
+    if (!SyncService.instance) {
+      SyncService.instance = new SyncService();
+    }
+    return SyncService.instance;
+  }
+
+  isRunning(): boolean {
+    return this.running;
+  }
+
+  /** 按月份键 'YYYY-MM' 取上月 */
+  private prevMonth(year: number, month: number): string {
+    if (month === 1) {
+      return `${year - 1}-12`;
+    }
+    return `${year}-${String(month - 1).padStart(2, '0')}`;
+  }
+
+  private nowKey(): string[] {
+    const d: Date = new Date();
+    const y: number = d.getFullYear();
+    const m: number = d.getMonth() + 1;
+    return [`${y}-${String(m).padStart(2, '0')}`, this.prevMonth(y, m)];
+  }
+
+  /**
+   * 执行同步
+   * @param full 首次同步传 true，会拉取全部历史
+   */
+  async sync(full: boolean): Promise<SyncResult> {
+    if (this.running) {
+      return { ok: false, pushed: 0, pulled: 0, skipped: 0, message: '同步进行中' };
+    }
+    if (!this.config.isReady()) {
+      return { ok: false, pushed: 0, pulled: 0, skipped: 0, message: '请先在设置里填写服务器地址和 API Key' };
+    }
+    this.running = true;
+    const client: NocoClient = new NocoClient(this.config.getServerUrl(), this.config.getApiKey());
+    let pushed: number = 0;
+    let pulled: number = 0;
+    let skipped: number = 0;
+    const problems: string[] = [];
+    try {
+      // ---------- 0. 刷新分类（NocoDB 里加了分类，App 不用重编就能选到） ----------
+      try {
+        const detail: CatsDetail = await client.catsDetail();
+        const expCats: string[] = detail.expense !== undefined && detail.expense !== null ? detail.expense : [];
+        const incCats: string[] = detail.income !== undefined && detail.income !== null ? detail.income : [];
+        const detCats: string[] = detail.detail !== undefined && detail.detail !== null ? detail.detail : [];
+        const allCats: string[] = detail.full !== undefined && detail.full !== null ? detail.full : [];
+        await this.categoryStore.apply(expCats, incCats, detCats, allCats);
+      } catch (e) {
+        // 分类刷新失败不影响记账与同步
+      }
+
+      // ---------- 1. 推删除 ----------
+      const delItems: PushItem[] = [];
+      const dels: PendingDelete[] = await this.db.getPendingDeletes();
+      for (const d of dels) {
+        delItems.push({
+          client_uuid: d.clientUuid,
+        remote_id: d.remoteId,
+          amount: 0,
+          type: 'expense',
+          category: '',
+          note: '',
+          detail: '',
+          date: '',
+          deleted: true
+        });
+      }
+      if (delItems.length > 0) {
+        const pr: PushResult = await client.push(delItems);
+        for (const r of pr.results) {
+          if (r.action === 'deleted' || r.action === 'noop') {
+            await this.db.clearPendingDelete(r.client_uuid);
+            pushed++;
+          } else {
+            problems.push(`删除 ${r.client_uuid} 失败`);
+          }
+        }
+      }
+
+      // ---------- 2. 推新增/修改 ----------
+      const dirty: Record[] = await this.db.getDirtyRecords();
+      if (dirty.length > 0) {
+        // 服务端单次上限 300，分批
+        const batchSize: number = 100;
+        for (let i = 0; i < dirty.length; i += batchSize) {
+          const slice: Record[] = dirty.slice(i, i + batchSize);
+          const items: PushItem[] = [];
+          for (const r of slice) {
+            items.push({
+              client_uuid: r.clientUuid !== undefined && r.clientUuid !== null ? r.clientUuid : '',
+              remote_id: r.remoteId !== undefined && r.remoteId !== null ? r.remoteId : 0,
+              amount: r.amount,
+              type: r.type,
+              category: r.category,
+              note: r.note !== undefined && r.note !== null ? r.note : '',
+              detail: r.detail !== undefined && r.detail !== null ? r.detail : '',
+              date: r.date
+            });
+          }
+          const pr: PushResult = await client.push(items);
+          // 按 uuid 回查本地 id
+          for (const res of pr.results as PushItemResult[]) {
+            if (res.action === 'inserted' || res.action === 'updated') {
+              const remoteId: number = res.remote_id !== undefined ? res.remote_id : 0;
+              const local: Record | null = await this.db.getRecordByUuid(res.client_uuid);
+              if (local && remoteId > 0) {
+                await this.db.markSynced(local.id, remoteId);
+                pushed++;
+              }
+            } else {
+              skipped++;
+              if (res.error !== undefined && res.error.length > 0) {
+                problems.push(res.error);
+              }
+            }
+          }
+        }
+      }
+
+      // ---------- 3. 拉取 ----------
+      const months: string[] = full ? [] : this.nowKey();
+      if (full) {
+        const all: ListResult = await client.list('');
+        pulled += await this.applyRemote(all.records);
+        skipped += 0;
+      } else {
+        for (const m of months) {
+          const one: ListResult = await client.list(m);
+          pulled += await this.applyRemote(one.records);
+        }
+      }
+
+      const ok: boolean = problems.length === 0;
+      const msg: string = `推送 ${pushed} 条，拉取 ${pulled} 条` +
+        (problems.length > 0 ? `，${problems.length} 条待重试` : '');
+      await this.config.recordSync(ok, msg);
+      return { ok: ok, pushed: pushed, pulled: pulled, skipped: skipped, message: msg };
+    } catch (e) {
+      const err = e as Error;
+      const msg: string = `同步失败：${err.message}`;
+      await this.config.recordSync(false, msg);
+      console.error(`SyncService: ${msg}`);
+      return { ok: false, pushed: pushed, pulled: pulled, skipped: skipped, message: msg };
+    } finally {
+      this.running = false;
+    }
+  }
+
+  /** 把远端记录合并进本地，返回写入条数 */
+  private async applyRemote(recs: RemoteRecord[]): Promise<number> {
+    let n: number = 0;
+    if (recs === undefined || recs === null) {
+      return 0;
+    }
+    for (const r of recs) {
+      const uuid: string = r.client_uuid !== undefined && r.client_uuid !== null ? r.client_uuid : '';
+      const rid: number = r.remote_id !== undefined && r.remote_id !== null ? r.remote_id : 0;
+      if (uuid.length === 0 && rid <= 0) {
+        // 既无幂等键又无远端 ID，无法定位，跳过
+        continue;
+      }
+      const type: 'income' | 'expense' = r.type === 'income' ? 'income' : 'expense';
+      const payload: InsertRecord = new InsertRecord();
+      payload.amount = r.amount;
+      payload.type = type;
+      /**
+       * 服务端下发的分类一律原样保留 —— NocoDB 里新增的分类不能在这里被改写成
+       * 内置的 🧧红包 / 🛒购物日用（否则拉下来的记录是错的，编辑后还会推回服务端覆盖）。
+       * 只有分类为空（老数据 / 脏数据）时才走兜底猜测。
+       */
+      const remoteCat: string = r.category !== undefined && r.category !== null ? r.category : '';
+      payload.category = remoteCat.trim().length > 0 ? remoteCat : normalizeCategory(remoteCat, type);
+      payload.note = r.note !== undefined && r.note !== null ? r.note : '';
+      payload.detail = r.detail !== undefined && r.detail !== null ? r.detail : '';
+      payload.date = r.date;
+      payload.timestamp = r.timestamp;
+      payload.dirty = false;
+      const action: string = await this.db.upsertFromRemote(uuid, r.remote_id, payload);
+      if (action !== 'skipped') {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  /** 首次配置好之后的全量同步 */
+  async firstSync(): Promise<SyncResult> {
+    return this.sync(true);
+  }
+
+  /** 启动/下拉时的增量同步 */
+  async quickSync(): Promise<SyncResult> {
+    const last: number = await this.config.getLastSyncAt();
+    return this.sync(last === 0);
+  }
+
+  /**
+   * 前台轮询用：只问一个几十字节的版本号，变了才真正同步。
+   * 建议 30 秒一次 —— 一小时 120 次极轻请求，NocoDB 完全无感。
+   */
+  async syncIfChanged(): Promise<boolean> {
+    if (this.running || !this.config.isReady()) {
+      return false;
+    }
+    let revStr: string = '';
+    try {
+      const client: NocoClient = new NocoClient(this.config.getServerUrl(), this.config.getApiKey());
+      const info: RevInfo = await client.rev();
+      revStr = info.rev;
+      const last: string = await this.config.getLastRev();
+      if (revStr === last) {
+        return false;
+      }
+    } catch (e) {
+      return false;
+    }
+    const r: SyncResult = await this.sync(false);
+    if (r.ok && revStr.length > 0) {
+      await this.config.setLastRev(revStr);
+    }
+    return r.ok;
+  }
+
+  /** 只校验配置是否可用（设置页"测试连接"用） */
+  async testConnection(context: common.Context): Promise<string> {
+    await this.config.init(context);
+    if (!this.config.isReady()) {
+      return '请先填写服务器地址和 API Key';
+    }
+    const client: NocoClient = new NocoClient(this.config.getServerUrl(), this.config.getApiKey());
+    const ok: boolean = await client.health();
+    if (!ok) {
+      return '连不上服务器，请检查地址是否正确';
+    }
+    try {
+      const cats: string[] = await client.cats();
+      return `连接成功，服务端 ${cats.length} 个分类`;
+    } catch (e) {
+      const err = e as Error;
+      return `健康检查通过，但 API Key 可能不对：${err.message}`;
+    }
+  }
+}

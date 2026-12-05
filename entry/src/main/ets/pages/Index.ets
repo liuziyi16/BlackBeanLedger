@@ -2,9 +2,10 @@ import { router } from '@kit.ArkUI';
 import { Record } from '../model/RecordModel';
 import { RecordDatabase } from '../database/RecordDatabase';
 import { DateUtil } from '../utils/DateUtil';
-import { getCategoryIcon } from '../constants/CategoryConstants';
+import { getCategoryIcon, categoryLabel } from '../constants/CategoryConstants';
 import { AddRecordContent } from './AddRecordPage';
 import { StatsContent } from './StatsPage';
+import { SyncService } from '../common/SyncService';
 
 /** 分组后的记录结构 —— @Observed 使 records 属性变化可被框架追踪 */
 @Observed
@@ -71,6 +72,7 @@ struct Index {
   private db: RecordDatabase = RecordDatabase.getInstance();
   private dataSource: RecordGroupDataSource = new RecordGroupDataSource();
   private tabTitles: string[] = ['明细', '统计'];
+  private pollTimer: number = -1;
   private addDialogController: CustomDialogController = new CustomDialogController({
     builder: AddRecordDialog({
       onSaved: () => {
@@ -101,6 +103,35 @@ struct Index {
 
   onPageShow(): void {
     this.loadData();
+    this.startPoll();
+  }
+
+  onPageHide(): void {
+    this.stopPoll();
+  }
+
+  /**
+   * 前台轻量轮询：每 30 秒问一次服务端版本号（几十字节），
+   * 只有真的变了才拉数据、才刷界面。切到后台立刻停，不耗电。
+   */
+  private startPoll(): void {
+    this.stopPoll();
+    this.pollTimer = setInterval(() => {
+      SyncService.getInstance().syncIfChanged().then((changed: boolean) => {
+        if (changed) {
+          this.loadData();
+        }
+      }).catch(() => {
+        // 网络抖动忽略，下一轮再试
+      });
+    }, 30000);
+  }
+
+  private stopPoll(): void {
+    if (this.pollTimer >= 0) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = -1;
+    }
   }
 
   /**
@@ -375,17 +406,33 @@ struct Index {
 
       // 分类名和备注
       Column() {
-        Text(record.category)
+        Text(categoryLabel(record.category))
           .fontSize(16)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_primary'));
-        if (record.note) {
-          Text(record.note)
-            .fontSize(12)
-            .fontColor($r('app.color.text_secondary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .margin({ top: 2 });
+        if (record.note || (record.detail !== undefined && record.detail !== null && record.detail.length > 0)) {
+          Row() {
+            if (record.note) {
+              Text(record.note)
+                .fontSize(12)
+                .fontColor($r('app.color.text_secondary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .flexShrink(1);
+            }
+            if (record.detail !== undefined && record.detail !== null && record.detail.length > 0) {
+              // 明细跟在备注后面，灰色小字，不换行不撑破
+              Text(`·${record.detail}`)
+                .fontSize(12)
+                .fontColor($r('app.color.text_light'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .flexShrink(0)
+                .margin({ left: record.note ? 4 : 0 });
+            }
+          }
+          .width('100%')
+          .margin({ top: 2 });
         }
       }
       .alignItems(HorizontalAlign.Start)

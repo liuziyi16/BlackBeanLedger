@@ -3,7 +3,7 @@ import { router } from '@kit.ArkUI';
 import { Record } from '../model/RecordModel';
 import { RecordDatabase } from '../database/RecordDatabase';
 import { DateUtil } from '../utils/DateUtil';
-import { getCategoriesByType, CategoryItem } from '../constants/CategoryConstants';
+import { getCategoriesByType, CategoryItem, categoryLabel } from '../constants/CategoryConstants';
 
 /** 分类统计 */
 class CategoryStat {

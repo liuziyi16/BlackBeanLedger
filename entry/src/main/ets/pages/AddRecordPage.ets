@@ -3,12 +3,13 @@ import { router } from '@kit.ArkUI';
 import { InsertRecord, Record } from '../model/RecordModel';
 import { RecordDatabase } from '../database/RecordDatabase';
 import { DateUtil } from '../utils/DateUtil';
-import { getCategoriesByType } from '../constants/CategoryConstants';
+import { getCategoriesByType, EXPENSE_CATEGORIES } from '../constants/CategoryConstants';
 import { BudgetPreferences } from '../utils/BudgetPreferences';
 import { TabSwitcher } from '../components/TabSwitcher';
 import { AmountDisplay } from '../components/AmountDisplay';
 import { CategoryGrid } from '../components/CategoryGrid';
 import { CustomKeypad } from '../components/CustomKeypad';
+import { CategoryStore } from '../common/CategoryStore';
 
 /** 编辑模式路由参数 */
 class EditRecordParams {
@@ -24,7 +25,13 @@ export struct AddRecordContent {
   @State amountStr: string = '';
   @State amountExpression: string = '';
   @State computedPreview: string = '';
-  @State selectedCategory: string = '';
+  @State selectedCategory: string = EXPENSE_CATEGORIES[0].name;
+  /** 明细（可选），空串表示「无」 */
+  @State selectedDetail: string = '';
+  /** 明细节项（服务端下发，进页面 / 父页面重新显示时刷新） */
+  @State detailOptions: string[] = [];
+  /** 父页面每次显示时递增，用来触发明细选项重新读取（同步后选项可能已经变了） */
+  @Prop @Watch('onDetailVersionChange') detailVersion: number = 0;
   @State note: string = '';
   @State selectedDate: Date = new Date();
   @State displayDate: string = '今天';
@@ -40,6 +47,35 @@ export struct AddRecordContent {
     } else {
       this.displayDate = '今天';
     }
+    this.reloadDetailOptions();
+  }
+
+  /** 父页面 onPageShow 时触发：重读一次明细选项，避免同步后还用着旧列表 */
+  onDetailVersionChange(): void {
+    this.reloadDetailOptions();
+  }
+
+  /**
+   * 重新读一次明细节项（可能 18 个以上，由服务端「新明细」字段下发）。
+   * 编辑记录时若它已有的明细不在最新选项里，补一个进去，别让用户看不到。
+   */
+  private reloadDetailOptions(): void {
+    const latest: string[] = CategoryStore.getInstance().getDetail();
+    const cur: string = this.selectedDetail;
+    if (cur.length > 0 && latest.indexOf(cur) < 0) {
+      const merged: string[] = [cur];
+      for (const one of latest) {
+        merged.push(one);
+      }
+      this.detailOptions = merged;
+    } else {
+      this.detailOptions = latest;
+    }
+  }
+
+  /** 明细区块只在「支出」且已拿到选项时显示 —— 明细选项全是支出语义（房贷/电费/车险…） */
+  private isDetailVisible(): boolean {
+    return this.currentType === 'expense' && this.detailOptions.length > 0;
   }
 
   /** 编辑模式：用已有数据填充表单 */
@@ -49,6 +85,7 @@ export struct AddRecordContent {
     this.amountStr = rec.amount.toString();
     this.amountExpression = rec.amount.toString();
     this.selectedCategory = rec.category;
+    this.selectedDetail = rec.detail !== undefined && rec.detail !== null ? rec.detail : '';
     this.note = rec.note;
     this.displayDate = DateUtil.formatMonthDay(new Date(rec.date));
     this.selectedDate = new Date(rec.date);
@@ -58,7 +95,8 @@ export struct AddRecordContent {
     this.amountStr = '';
     this.amountExpression = '';
     this.computedPreview = '';
-    this.selectedCategory = '';
+    this.selectedCategory = getCategoriesByType(this.currentType)[0].name;
+    this.selectedDetail = '';
     this.note = '';
     this.displayDate = '今天';
     this.selectedDate = new Date();
@@ -66,7 +104,9 @@ export struct AddRecordContent {
 
   private switchTab(type: 'expense' | 'income'): void {
     this.currentType = type;
-    this.selectedCategory = '';
+    this.selectedCategory = getCategoriesByType(type)[0].name;
+    // 明细跟着类型走：支出页选的「装修」不能带到收入记录上
+    this.selectedDetail = '';
   }
 
   private showDatePicker(): void {
@@ -140,6 +180,22 @@ export struct AddRecordContent {
       newRec.amount = amount;
       newRec.type = this.currentType;
       newRec.category = this.selectedCategory;
+      let detailValue: string = this.selectedDetail;
+      if (!this.isDetailVisible()) {
+        // 明细区块没显示（收入页 / 没拉到选项）时，不能把记录里已有的明细清掉
+        detailValue = '';
+        if (this.editRecord) {
+          const old: string = this.editRecord.detail;
+          if (old !== undefined && old !== null) {
+            detailValue = old;
+          }
+        }
+      } else if (detailValue.length > 0 && this.detailOptions.indexOf(detailValue) < 0) {
+        // 选中值已不在最新选项里（服务端删掉了这个明细），按「无」处理，
+        // 判断依据是「值在不在选项清单里」而不是「选项是不是空」
+        detailValue = '';
+      }
+      newRec.detail = detailValue;
       newRec.note = this.note;
       newRec.date = dateTime;
       newRec.timestamp = timestamp;
@@ -156,6 +212,32 @@ export struct AddRecordContent {
       promptAction.showToast({ message: '保存失败', duration: 2000 });
       console.error(`保存记录失败: ${JSON.stringify(err)}`);
     }
+  }
+
+  /**
+   * 明细的一个选项（胶囊）。空串代表「无」。
+   * 选中态沿用分类宫格的写法：底色 + 橙色描边 + 加粗。
+   */
+  @Builder
+  buildDetailChip(name: string) {
+    Text(name.length === 0 ? '无' : name)
+      .fontSize(13)
+      .fontColor(this.selectedDetail === name ?
+        $r('app.color.category_text_selected') :
+        $r('app.color.category_text_unselected'))
+      .fontWeight(this.selectedDetail === name ? FontWeight.Medium : FontWeight.Normal)
+      .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+      .borderRadius(12)
+      .backgroundColor(this.selectedDetail === name ?
+        $r('app.color.category_bg_selected') :
+        $r('app.color.page_background'))
+      .border({
+        width: this.selectedDetail === name ? 1.5 : 0,
+        color: $r('app.color.accent_orange')
+      })
+      .onClick(() => {
+        this.selectedDetail = name;
+      });
   }
 
   build() {
@@ -183,6 +265,37 @@ export struct AddRecordContent {
           });
 
           Divider().color($r('app.color.divider')).margin({ left: 16, right: 16 });
+
+          // 明细（可选）：只给支出用 —— 选项全是支出语义（房贷/电费/车险…），收入页不显示
+          if (this.currentType === 'expense' && this.detailOptions.length > 0) {
+            Column() {
+              Text('明细 (可选)')
+                .fontSize(13)
+                .fontColor($r('app.color.text_secondary'))
+                .width('100%')
+                .margin({ bottom: 8 });
+
+              Scroll() {
+                Row({ space: 8 }) {
+                  this.buildDetailChip('');
+                  ForEach(this.detailOptions, (opt: string, idx: number) => {
+                    this.buildDetailChip(opt);
+                  }, (opt: string, idx: number) => `${idx}_${opt}`)
+                }
+                .padding({ right: 16 });
+              }
+              .scrollable(ScrollDirection.Horizontal)
+              .scrollBar(BarState.Off)
+              .edgeEffect(EdgeEffect.Spring)
+              .width('100%');
+            }
+            .width('100%')
+            .padding({ left: 16, top: 12, bottom: 12 })
+            .backgroundColor($r('app.color.card_background'))
+            .alignItems(HorizontalAlign.Start);
+
+            Divider().color($r('app.color.divider')).margin({ left: 16, right: 16 });
+          }
 
           // 备注
           Row() {
@@ -249,6 +362,8 @@ export struct AddRecordContent {
 struct AddRecordPage {
   private editRecord?: Record = undefined;
   private isEdit: boolean = false;
+  /** 每次页面显示递增，传给表单组件用来重读明细选项（同步后选项可能变了） */
+  @State detailVersion: number = 0;
 
   aboutToAppear(): void {
     const params = router.getParams() as EditRecordParams;
@@ -256,6 +371,15 @@ struct AddRecordPage {
       this.editRecord = params.record;
       this.isEdit = true;
     }
+  }
+
+  /**
+   * 每次回到本页都重读一次明细选项。
+   * Index 每 30 秒轮询同步，服务端「新明细」随时可能增减，
+   * 只靠 aboutToAppear 读一次会一直用着旧列表。
+   */
+  onPageShow(): void {
+    this.detailVersion++;
   }
 
   build() {
@@ -288,6 +412,7 @@ struct AddRecordPage {
       // 复用表单组件
       AddRecordContent({
         editRecord: this.editRecord,
+        detailVersion: this.detailVersion,
         onSaved: () => {
           if (this.isEdit) {
             router.replaceUrl({ url: 'pages/Index' });

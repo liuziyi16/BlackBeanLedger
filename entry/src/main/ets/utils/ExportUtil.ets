@@ -20,12 +20,15 @@ export class ExportUtil {
     }
     // BOM 保证 Excel 正确识别 UTF-8
     const bom: string = '\uFEFF';
-    const header: string = '日期,类型,分类,金额,备注';
+    const header: string = '日期,类型,分类,明细,金额,备注';
     const rows: string[] = records.map(r => {
       const typeLabel: string = r.type === 'income' ? '收入' : '支出';
       const escapedNote: string = r.note.includes(',') ?
         `"${r.note.replace(/"/g, '""')}"` : r.note;
-      return `${r.date},${typeLabel},${r.category},${r.amount.toFixed(2)},${escapedNote}`;
+      const detail: string = r.detail !== undefined && r.detail !== null ? r.detail : '';
+      const escapedDetail: string = detail.includes(',') ?
+        `"${detail.replace(/"/g, '""')}"` : detail;
+      return `${r.date},${typeLabel},${r.category},${escapedDetail},${r.amount.toFixed(2)},${escapedNote}`;
     });
     return bom + header + '\n' + rows.join('\n');
   }

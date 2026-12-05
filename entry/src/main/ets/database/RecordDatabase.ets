@@ -1,8 +1,10 @@
 import { relationalStore } from '@kit.ArkData';
-import { Record, InsertRecord, MonthStats } from '../model/RecordModel';
+import { util } from '@kit.ArkTS';
+import { Record, InsertRecord, MonthStats, PendingDelete } from '../model/RecordModel';
 
 const DB_NAME: string = 'AccountBook.db';
 const TABLE_NAME: string = 'records';
+const DEL_TABLE: string = 'pending_deletes';
 
 const SQL_CREATE_TABLE: string = `
   CREATE TABLE IF NOT EXISTS ${TABLE_NAME} (
@@ -11,18 +13,43 @@ const SQL_CREATE_TABLE: string = `
     type TEXT CHECK(type IN ('income', 'expense')) NOT NULL,
     category TEXT NOT NULL,
     note TEXT DEFAULT '',
+    detail TEXT DEFAULT '',
     date TEXT NOT NULL,
-    timestamp INTEGER NOT NULL
+    timestamp INTEGER NOT NULL,
+    client_uuid TEXT DEFAULT '',
+    remote_id INTEGER DEFAULT 0,
+    dirty INTEGER DEFAULT 1
   )
 `;
+
+const SQL_CREATE_DEL: string = `
+  CREATE TABLE IF NOT EXISTS ${DEL_TABLE} (
+    client_uuid TEXT PRIMARY KEY,
+    remote_id INTEGER DEFAULT 0
+  )
+`;
+
+/** 老库升级：补三列（已存在会报错，忽略即可） */
+const SQL_MIGRATE: string[] = [
+  `ALTER TABLE ${TABLE_NAME} ADD COLUMN client_uuid TEXT DEFAULT ''`,
+  `ALTER TABLE ${TABLE_NAME} ADD COLUMN remote_id INTEGER DEFAULT 0`,
+  `ALTER TABLE ${TABLE_NAME} ADD COLUMN dirty INTEGER DEFAULT 1`,
+  `ALTER TABLE ${TABLE_NAME} ADD COLUMN detail TEXT DEFAULT ''`
+];
 
 const STORE_CONFIG: relationalStore.StoreConfig = {
   name: DB_NAME,
   securityLevel: relationalStore.SecurityLevel.S1
 };
 
+const COLUMNS: string[] =
+  ['id', 'amount', 'type', 'category', 'note', 'detail', 'date', 'timestamp', 'client_uuid', 'remote_id', 'dirty'];
+
 /**
  * 关系型数据库封装（单例模式）
+ *
+ * 本地库是主存储：写入永远先落本地，联网时再异步推给服务端。
+ * 每条记录带 client_uuid，服务端按它做幂等去重，重复推送不会重复入账。
  */
 export class RecordDatabase {
   private static instance: RecordDatabase | null = null;
@@ -42,6 +69,16 @@ export class RecordDatabase {
     try {
       this.rdbStore = await relationalStore.getRdbStore(context, STORE_CONFIG);
       await this.rdbStore.executeSql(SQL_CREATE_TABLE);
+      await this.rdbStore.executeSql(SQL_CREATE_DEL);
+      for (const sql of SQL_MIGRATE) {
+        try {
+          await this.rdbStore.executeSql(sql);
+        } catch (e) {
+          // 列已存在，正常忽略
+        }
+      }
+      // 老记录没有 client_uuid，补一个，保证能参与同步
+      await this.backfillUuids();
       console.info('RecordDatabase: 数据库初始化成功');
     } catch (err) {
       console.error(`RecordDatabase: 数据库初始化失败, ${JSON.stringify(err)}`);
@@ -49,17 +86,51 @@ export class RecordDatabase {
     }
   }
 
+  /** 给历史记录补 client_uuid */
+  private async backfillUuids(): Promise<void> {
+    if (!this.rdbStore) {
+      return;
+    }
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(TABLE_NAME);
+    predicates.beginWrap().equalTo('client_uuid', '').or().isNull('client_uuid').endWrap();
+    const rows: Record[] = await this.executeQuery(predicates);
+    for (const r of rows) {
+      const bucket: relationalStore.ValuesBucket = { 'client_uuid': this.newUuid() };
+      const p: relationalStore.RdbPredicates = new relationalStore.RdbPredicates(TABLE_NAME);
+      p.equalTo('id', r.id);
+      await this.rdbStore.update(bucket, p);
+    }
+    if (rows.length > 0) {
+      console.info(`RecordDatabase: 已为 ${rows.length} 条历史记录补齐 client_uuid`);
+    }
+  }
+
+  private newUuid(): string {
+    try {
+      return util.generateRandomUUID(false);
+    } catch (e) {
+      // 兜底：时间戳 + 随机数
+      return `u${Date.now().toString(36)}${Math.floor(Math.random() * 1e9).toString(36)}`;
+    }
+  }
+
   async insertRecord(record: InsertRecord): Promise<number> {
     if (!this.rdbStore) {
       throw new Error('数据库未初始化');
     }
+    const uuid: string = record.clientUuid.length > 0 ? record.clientUuid : this.newUuid();
     const valueBucket: relationalStore.ValuesBucket = {
       'amount': record.amount,
       'type': record.type,
       'category': record.category,
       'note': record.note,
+      'detail': record.detail,
       'date': record.date,
-      'timestamp': record.timestamp
+      'timestamp': record.timestamp,
+      'client_uuid': uuid,
+      'remote_id': record.remoteId,
+      'dirty': 1
     };
     try {
       const rowId: number = await this.rdbStore.insert(TABLE_NAME, valueBucket);
@@ -80,8 +151,10 @@ export class RecordDatabase {
       'type': record.type,
       'category': record.category,
       'note': record.note,
+      'detail': record.detail,
       'date': record.date,
-      'timestamp': record.timestamp
+      'timestamp': record.timestamp,
+      'dirty': 1
     };
     const predicates: relationalStore.RdbPredicates =
       new relationalStore.RdbPredicates(TABLE_NAME);
@@ -106,9 +179,47 @@ export class RecordDatabase {
     return records.length > 0 ? records[0] : null;
   }
 
+  async getRecordByUuid(uuid: string): Promise<Record | null> {
+    if (!this.rdbStore) {
+      throw new Error('数据库未初始化');
+    }
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(TABLE_NAME);
+    predicates.equalTo('client_uuid', uuid);
+    const records: Record[] = await this.executeQuery(predicates);
+    return records.length > 0 ? records[0] : null;
+  }
+
+  async getRecordByRemoteId(remoteId: number): Promise<Record | null> {
+    if (!this.rdbStore || remoteId <= 0) {
+      return null;
+    }
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(TABLE_NAME);
+    predicates.equalTo('remote_id', remoteId);
+    const records: Record[] = await this.executeQuery(predicates);
+    return records.length > 0 ? records[0] : null;
+  }
+
+  /**
+   * 删除记录：本地立即删，同时在待删表里记一笔，
+   * 等下次同步时通知服务端删除（远端没有过的记录不用记）。
+   */
   async deleteRecord(id: number): Promise<void> {
     if (!this.rdbStore) {
       throw new Error('数据库未初始化');
+    }
+    const target: Record | null = await this.getRecordById(id);
+    if (target && target.remoteId !== undefined && target.remoteId !== null && target.remoteId > 0) {
+      const bucket: relationalStore.ValuesBucket = {
+        'client_uuid': target.clientUuid !== undefined ? target.clientUuid : '',
+        'remote_id': target.remoteId
+      };
+      try {
+        await this.rdbStore.insert(DEL_TABLE, bucket);
+      } catch (e) {
+        // 已有同 uuid 的待删项，忽略
+      }
     }
     const predicates: relationalStore.RdbPredicates =
       new relationalStore.RdbPredicates(TABLE_NAME);
@@ -182,19 +293,149 @@ export class RecordDatabase {
     return this.executeQuery(predicates);
   }
 
+  // ---------- 以下为同步支撑 ----------
+
+  /** 待推送的记录（本地新增或改过的） */
+  async getDirtyRecords(): Promise<Record[]> {
+    if (!this.rdbStore) {
+      throw new Error('数据库未初始化');
+    }
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(TABLE_NAME);
+    predicates.equalTo('dirty', 1);
+    predicates.orderByAsc('timestamp');
+    return this.executeQuery(predicates);
+  }
+
+  /** 待通知服务端删除的项 */
+  async getPendingDeletes(): Promise<PendingDelete[]> {
+    if (!this.rdbStore) {
+      return [];
+    }
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(DEL_TABLE);
+    const resultSet: relationalStore.ResultSet =
+      await this.rdbStore.query(predicates, ['client_uuid', 'remote_id']);
+    const out: PendingDelete[] = [];
+    while (resultSet.goToNextRow()) {
+      out.push({
+        clientUuid: resultSet.getString(resultSet.getColumnIndex('client_uuid')),
+        remoteId: resultSet.getLong(resultSet.getColumnIndex('remote_id'))
+      });
+    }
+    resultSet.close();
+    return out;
+  }
+
+  async clearPendingDelete(uuid: string): Promise<void> {
+    if (!this.rdbStore) {
+      return;
+    }
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(DEL_TABLE);
+    predicates.equalTo('client_uuid', uuid);
+    await this.rdbStore.delete(predicates);
+  }
+
+  /** 推送成功：写回 remote_id 并清脏标记 */
+  async markSynced(localId: number, remoteId: number): Promise<void> {
+    if (!this.rdbStore) {
+      return;
+    }
+    const bucket: relationalStore.ValuesBucket = { 'remote_id': remoteId, 'dirty': 0 };
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(TABLE_NAME);
+    predicates.equalTo('id', localId);
+    await this.rdbStore.update(bucket, predicates);
+  }
+
+  /**
+   * 从服务端拉下来的记录写入本地。
+   * 策略：本地 dirty=1 的记录不覆盖（本地优先，避免用户刚记的被冲掉）。
+   * @returns 'inserted' | 'updated' | 'skipped'
+   */
+  async upsertFromRemote(uuid: string, remoteId: number, payload: InsertRecord): Promise<string> {
+    if (!this.rdbStore) {
+      return 'skipped';
+    }
+    let local: Record | null = null;
+    if (remoteId > 0) {
+      local = await this.getRecordByRemoteId(remoteId);
+    }
+    if (local === null && uuid.length > 0) {
+      local = await this.getRecordByUuid(uuid);
+    }
+    if (local) {
+      if (local.dirty === true) {
+        return 'skipped';
+      }
+      const bucket: relationalStore.ValuesBucket = {
+        'amount': payload.amount,
+        'type': payload.type,
+        'category': payload.category,
+        'note': payload.note,
+        'detail': payload.detail,
+        'date': payload.date,
+        'timestamp': payload.timestamp,
+        'remote_id': remoteId,
+        'dirty': 0
+      };
+      const predicates: relationalStore.RdbPredicates =
+        new relationalStore.RdbPredicates(TABLE_NAME);
+      predicates.equalTo('id', local.id);
+      await this.rdbStore.update(bucket, predicates);
+      return 'updated';
+    }
+    const bucket: relationalStore.ValuesBucket = {
+      'amount': payload.amount,
+      'type': payload.type,
+      'category': payload.category,
+      'note': payload.note,
+      'detail': payload.detail,
+      'date': payload.date,
+      'timestamp': payload.timestamp,
+      'client_uuid': uuid.length > 0 ? uuid : `srv-${remoteId}`,
+      'remote_id': remoteId,
+      'dirty': 0
+    };
+    await this.rdbStore.insert(TABLE_NAME, bucket);
+    return 'inserted';
+  }
+
+  /** 本地脏记录条数，用于界面提示 */
+  async countDirty(): Promise<number> {
+    if (!this.rdbStore) {
+      return 0;
+    }
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(TABLE_NAME);
+    predicates.equalTo('dirty', 1);
+    const set: relationalStore.ResultSet =
+      await this.rdbStore.query(predicates, ['id']);
+    const n: number = set.rowCount;
+    set.close();
+    return n > 0 ? n : 0;
+  }
+
   private async executeQuery(predicates: relationalStore.RdbPredicates): Promise<Record[]> {
     const resultSet: relationalStore.ResultSet =
-      await this.rdbStore!.query(predicates, ['id', 'amount', 'type', 'category', 'note', 'date', 'timestamp']);
+      await this.rdbStore!.query(predicates, COLUMNS);
     const records: Record[] = [];
     while (resultSet.goToNextRow()) {
+      const remoteId: number = resultSet.getLong(resultSet.getColumnIndex('remote_id'));
+      const dirtyInt: number = resultSet.getLong(resultSet.getColumnIndex('dirty'));
       const record: Record = {
         id: resultSet.getLong(resultSet.getColumnIndex('id')),
         amount: resultSet.getDouble(resultSet.getColumnIndex('amount')),
         type: resultSet.getString(resultSet.getColumnIndex('type')) as 'income' | 'expense',
         category: resultSet.getString(resultSet.getColumnIndex('category')),
         note: resultSet.getString(resultSet.getColumnIndex('note')),
+        detail: resultSet.getString(resultSet.getColumnIndex('detail')),
         date: resultSet.getString(resultSet.getColumnIndex('date')),
-        timestamp: resultSet.getLong(resultSet.getColumnIndex('timestamp'))
+        timestamp: resultSet.getLong(resultSet.getColumnIndex('timestamp')),
+        clientUuid: resultSet.getString(resultSet.getColumnIndex('client_uuid')),
+        remoteId: remoteId,
+        dirty: dirtyInt === 1
       };
       records.push(record);
     }

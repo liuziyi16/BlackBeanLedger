@@ -4,6 +4,9 @@ import { window } from '@kit.ArkUI';
 import { RecordDatabase } from '../database/RecordDatabase';
 import { ThemePreferences } from '../utils/ThemePreferences';
 import { BudgetPreferences } from '../utils/BudgetPreferences';
+import { SyncConfig } from '../common/SyncConfig';
+import { CategoryStore } from '../common/CategoryStore';
+import { SyncService, SyncResult } from '../common/SyncService';
 
 const DOMAIN = 0x0000;
 
@@ -57,6 +60,8 @@ export default class EntryAbility extends UIAbility {
         }
         hilog.info(DOMAIN, 'testTag', 'Succeeded in loading the content.');
       });
+      // 页面先渲染，同步配置和自动同步放到后台，不阻塞启动
+      this.startAutoSync();
     }).catch((err: Error) => {
       hilog.error(DOMAIN, 'testTag', '数据库初始化失败: %{public}s', err.message);
       // 即使DB失败也尝试加载页面（Index内部有错误处理）
@@ -67,6 +72,27 @@ export default class EntryAbility extends UIAbility {
         }
         hilog.info(DOMAIN, 'testTag', 'Succeeded in loading the content.');
       });
+    });
+  }
+
+  /** 后台初始化同步配置，满足条件时静默同步一次 */
+  private startAutoSync(): void {
+    const cfg: SyncConfig = SyncConfig.getInstance();
+    CategoryStore.getInstance().init(this.context).catch((err: Error) => {
+      hilog.error(DOMAIN, 'testTag', 'CategoryStore 初始化失败: %{public}s', err.message);
+    });
+    cfg.init(this.context).then(() => {
+      if (!cfg.isAutoSync() || !cfg.isReady()) {
+        hilog.info(DOMAIN, 'testTag', '自动同步未开启或未配置，跳过');
+        return;
+      }
+      SyncService.getInstance().quickSync().then((r: SyncResult) => {
+        hilog.info(DOMAIN, 'testTag', '自动同步完成: %{public}s', r.message);
+      }).catch((err: Error) => {
+        hilog.error(DOMAIN, 'testTag', '自动同步异常: %{public}s', err.message);
+      });
+    }).catch((err: Error) => {
+      hilog.error(DOMAIN, 'testTag', 'SyncConfig 初始化失败: %{public}s', err.message);
     });
   }
 

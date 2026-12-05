@@ -3,6 +3,7 @@ import { common } from '@kit.AbilityKit';
 import { ThemePreferences } from '../utils/ThemePreferences';
 import { BudgetPreferences } from '../utils/BudgetPreferences';
 import { ExportUtil } from '../utils/ExportUtil';
+import { SyncConfig } from '../common/SyncConfig';
 
 /** 模式显示名映射 */
 function getModeLabel(mode: string): string {
@@ -24,6 +25,7 @@ function getModeLabel(mode: string): string {
 struct SettingsPage {
   @State colorModeLabel: string = '跟随系统';
   @State budgetLabel: string = '未设置';
+  @State syncLabel: string = '未配置';
   private themePrefs: ThemePreferences = ThemePreferences.getInstance();
   private budgetPrefs: BudgetPreferences = BudgetPreferences.getInstance();
 
@@ -39,6 +41,17 @@ struct SettingsPage {
     this.colorModeLabel = getModeLabel(this.themePrefs.getColorModeSync());
     const budget: number = this.budgetPrefs.getBudgetSync();
     this.budgetLabel = budget > 0 ? `¥${budget}` : '未设置';
+    this.refreshSyncLabel();
+  }
+
+  private async refreshSyncLabel(): Promise<void> {
+    const cfg: SyncConfig = SyncConfig.getInstance();
+    if (!cfg.isReady()) {
+      this.syncLabel = '未配置';
+      return;
+    }
+    const lastAt: number = await cfg.getLastSyncAt();
+    this.syncLabel = lastAt > 0 ? '已开启' : '待首次同步';
   }
 
   /** 弹出导出格式选择 */
@@ -157,6 +170,34 @@ struct SettingsPage {
         }
         .onClick(() => {
           this.showExportSheet();
+        });
+
+        // 数据同步设置项
+        ListItem() {
+          Row() {
+            Text('数据同步')
+              .fontSize(16)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.text_primary'));
+
+            Blank();
+
+            Text(this.syncLabel)
+              .fontSize(14)
+              .fontColor(this.syncLabel === '未配置' ?
+                $r('app.color.text_secondary') :
+                $r('app.color.accent_orange'))
+              .margin({ right: 4 });
+
+            Text('›')
+              .fontSize(18)
+              .fontColor($r('app.color.arrow_chevron'));
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 16, bottom: 16 });
+        }
+        .onClick(() => {
+          router.pushUrl({ url: 'pages/SyncSettingsPage' });
         });
 
         // 深色模式设置项

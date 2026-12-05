@@ -1,7 +1,7 @@
 import { promptAction, router } from '@kit.ArkUI';
 import { Record } from '../model/RecordModel';
 import { RecordDatabase } from '../database/RecordDatabase';
-import { getCategoryIcon } from '../constants/CategoryConstants';
+import { getCategoryIcon, categoryLabel } from '../constants/CategoryConstants';
 import { DateUtil } from '../utils/DateUtil';
 
 /** 详情页路由参数 */
@@ -137,7 +137,7 @@ struct RecordDetailPage {
           .margin({ right: 16 });
 
           Column() {
-            Text(this.record!.category)
+            Text(categoryLabel(this.record!.category))
               .fontSize(20)
               .fontWeight(FontWeight.Bold)
               .fontColor($r('app.color.text_primary'));
@@ -169,6 +169,10 @@ struct RecordDetailPage {
         // 详情信息
         this.buildInfoRow('日期', DateUtil.formatDateDisplay(this.record!.date));
         this.buildInfoRow('时间', DateUtil.formatTimeDisplay(this.record!.date));
+
+        if (this.record!.detail !== undefined && this.record!.detail !== null && this.record!.detail.length > 0) {
+          this.buildInfoRow('明细', this.record!.detail);
+        }
 
         if (this.record!.note) {
           this.buildInfoRow('备注', this.record!.note);

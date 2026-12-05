@@ -32,7 +32,7 @@ export struct CategoryGrid {
       Text(item.icon)
         .fontSize(30);
 
-      Text(item.name)
+      Text(item.label)
         .fontSize(13)
         .fontColor(this.selectedCategory === item.name ?
           $r('app.color.category_text_selected') :
