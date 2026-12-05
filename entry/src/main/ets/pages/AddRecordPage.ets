@@ -32,6 +32,8 @@ export struct AddRecordContent {
   @State detailOptions: string[] = [];
   /** 父页面每次显示时递增，用来触发明细选项重新读取（同步后选项可能已经变了） */
   @Prop @Watch('onDetailVersionChange') detailVersion: number = 0;
+  /** 颜色版本：明细选项同步回来后递增，驱动胶囊重建（CategoryStore 不是响应式，靠它刷新底色） */
+  @State colorTick: number = 0;
   @State note: string = '';
   @State selectedDate: Date = new Date();
   @State displayDate: string = '今天';
@@ -53,6 +55,7 @@ export struct AddRecordContent {
   /** 父页面 onPageShow 时触发：重读一次明细选项，避免同步后还用着旧列表 */
   onDetailVersionChange(): void {
     this.reloadDetailOptions();
+    this.colorTick++;
   }
 
   /**
@@ -284,7 +287,7 @@ export struct AddRecordContent {
                   this.buildDetailChip('');
                   ForEach(this.detailOptions, (opt: string, idx: number) => {
                     this.buildDetailChip(opt);
-                  }, (opt: string, idx: number) => `${idx}_${opt}`)
+                  }, (opt: string, idx: number) => `${idx}_${opt}_${this.colorTick}`)
                 }
                 .padding({ right: 16 });
               }
