@@ -18,7 +18,7 @@ export struct CategoryGrid {
           GridItem() {
             this.buildItem(item);
           }
-        }, (item: CategoryItem) => item.name)
+        }, (item: CategoryItem) => `${item.name}_${this.colorVersion}`)
       }
       .columnsTemplate('1fr 1fr 1fr 1fr')
       .rowsGap(12)
