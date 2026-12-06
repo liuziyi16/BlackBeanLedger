@@ -84,6 +84,14 @@ export interface CatsDetail {
   color_cat?: Record<string, string>;
   color_detail?: Record<string, string>;
   color_flag?: Record<string, string>;
+  /**
+   * 项目 -> 该项目下的明细（词库表按「项目一级」分组）。
+   *
+   * 明细的唯一性是「项目 + 明细」组合，不是明细名全局唯一，所以同名明细
+   * （购物/线上 与 居家/线上）必须靠这张表区分。老服务端不返回时缺省，
+   * 此时退回上面的全局 detail 列表（见 CategoryStore.getDetailsOf）。
+   */
+  detail_map?: Record<string, string[]>;
 }
 
 /** 轻量版本探针返回 */

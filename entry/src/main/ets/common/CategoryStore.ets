@@ -17,6 +17,8 @@ const KEY_FULL: string = 'cats_full';
 const KEY_COLOR_DETAIL: string = 'cats_color_detail';
 const KEY_COLOR_CAT: string = 'cats_color_cat';
 const KEY_COLOR_FLAG: string = 'cats_color_flag';
+/** 项目 -> 明细 的分组缓存（JSON 数组）；老服务端不返回时为空串，退回全局明细 */
+const KEY_DETAIL_MAP: string = 'cats_detail_map';
 /** 只认 #rrggbb，NocoDB 的非法色值一律丢弃 */
 const COLOR_PATTERN: RegExp = new RegExp('^#[0-9a-fA-F]{6}$');
 
@@ -24,6 +26,12 @@ const COLOR_PATTERN: RegExp = new RegExp('^#[0-9a-fA-F]{6}$');
 interface ColorEntry {
   name: string;
   color: string;
+}
+
+/** 「项目 -> 明细」持久化用的条目（同上：preferences 只存字符串，Map 不能直接 stringify） */
+interface DetailMapEntry {
+  project: string;
+  details: string[];
 }
 
 export class CategoryStore {
@@ -34,6 +42,14 @@ export class CategoryStore {
   private detail: string[] = [];
   /** 服务端下发的全部分类（支出 + 收入），用来判断某个分类名是否已知 */
   private full: string[] = [];
+  /**
+   * 项目 -> 该项目下的明细。
+   *
+   * 明细唯一性是「项目 + 明细」组合：同名明细可以挂在两个项目下，
+   * 记账页选「购物」时只能看到购物下的明细。空 Map = 服务端没下发
+   * detail_map（老版本），调用方退回全局 detail 列表。
+   */
+  private detailMap: Map<string, string[]> = new Map<string, string[]>();
   /** 选项颜色：明细 / 分类 / 收支，拿不到时为空 Map（getter 返回 undefined，界面走灰色兜底） */
   private colorDetail: Map<string, string> = new Map<string, string>();
   private colorCat: Map<string, string> = new Map<string, string>();
@@ -63,6 +79,7 @@ export class CategoryStore {
       const cd: string = await this.prefs.get(KEY_COLOR_DETAIL, '') as string;
       const cc: string = await this.prefs.get(KEY_COLOR_CAT, '') as string;
       const cf: string = await this.prefs.get(KEY_COLOR_FLAG, '') as string;
+      const dm: string = await this.prefs.get(KEY_DETAIL_MAP, '') as string;
       if (e.length > 0) {
         this.expense = this.sanitize(JSON.parse(e) as string[]);
       }
@@ -87,12 +104,17 @@ export class CategoryStore {
       if (mf.size > 0) {
         this.colorFlag = mf;
       }
+      const mm: Map<string, string[]> = this.deserializeDetailMap(dm);
+      if (mm.size > 0) {
+        this.detailMap = mm;
+      }
     } catch (err) {
       // 读不到就用内置分类，不影响使用
       this.expense = [];
       this.income = [];
       this.detail = [];
       this.full = [];
+      this.detailMap = new Map<string, string[]>();
       this.colorDetail = new Map<string, string>();
       this.colorCat = new Map<string, string>();
       this.colorFlag = new Map<string, string>();
@@ -189,6 +211,89 @@ export class CategoryStore {
   }
 
   /**
+   * 分组清洗：项目名去空白、明细数组去空去重，空项目直接丢弃。
+   * 服务端不下发 detail_map（老版本）时返回空 Map。
+   */
+  private sanitizeDetailMap(src: Record<string, string[]> | undefined): Map<string, string[]> {
+    const out: Map<string, string[]> = new Map<string, string[]>();
+    if (src === undefined || src === null) {
+      return out;
+    }
+    const keys: string[] = Object.keys(src);
+    for (const k of keys) {
+      const project: string = k === undefined || k === null ? '' : k.trim();
+      if (project.length === 0) {
+        continue;
+      }
+      const list: string[] = this.sanitize(src[k]);
+      if (list.length === 0) {
+        continue;
+      }
+      out.set(project, list);
+    }
+    return out;
+  }
+
+  /** Map -> JSON 数组（preferences 只能存字符串；与 ColorEntry 同一套做法） */
+  private serializeDetailMap(m: Map<string, string[]>): string {
+    const arr: DetailMapEntry[] = [];
+    if (m !== undefined && m !== null) {
+      m.forEach((v: string[], k: string) => {
+        arr.push({ project: k, details: v });
+      });
+    }
+    return JSON.stringify(arr);
+  }
+
+  /** JSON 数组 -> Map，解析失败返回空 Map（坏缓存不能让记账页明细下拉变空） */
+  private deserializeDetailMap(src: string): Map<string, string[]> {
+    const out: Map<string, string[]> = new Map<string, string[]>();
+    if (src === undefined || src === null || src.length === 0) {
+      return out;
+    }
+    try {
+      const arr: DetailMapEntry[] = JSON.parse(src) as DetailMapEntry[];
+      if (arr === undefined || arr === null) {
+        return out;
+      }
+      for (const one of arr) {
+        if (one === undefined || one === null) {
+          continue;
+        }
+        const project: string = one.project === undefined || one.project === null ? '' : one.project.trim();
+        if (project.length === 0) {
+          continue;
+        }
+        const list: string[] = this.sanitize(one.details);
+        if (list.length === 0) {
+          continue;
+        }
+        out.set(project, list);
+      }
+    } catch (err) {
+      return new Map<string, string[]>();
+    }
+    return out;
+  }
+
+  /** 项目名比对用的归一化：去掉 emoji / 空白 / 标点，只留汉字与字母数字 */
+  private aliasKey(name: string): string {
+    const out: string[] = [];
+    for (let i = 0; i < name.length; i++) {
+      const ch: string = name.charAt(i);
+      const code: number = name.charCodeAt(i);
+      const isDigit: boolean = code >= 48 && code <= 57;
+      const isUpper: boolean = code >= 65 && code <= 90;
+      const isLower: boolean = code >= 97 && code <= 122;
+      const isCjk: boolean = code >= 0x4e00 && code <= 0x9fa5;
+      if (isDigit || isUpper || isLower || isCjk) {
+        out.push(ch);
+      }
+    }
+    return out.join('');
+  }
+
+  /**
    * 用服务端下发的清单覆盖缓存。
    *
    * 四组各自独立判断：某一组为空时保留旧值 —— 服务端少给一个字段
@@ -198,16 +303,22 @@ export class CategoryStore {
    * 三个颜色映射是新增的可选尾部参数：老调用方（只传四组）行为完全不变；
    * 服务端回空对象时同样保留旧颜色，不会因为一次失败响应把配色刷没。
    *
+   * detailMap（项目 -> 明细）同样是可选尾部参数：服务端没回 detail_map
+   * 时保留旧缓存，不会把「明细按项目隔离」的能力一次刷没。
+   *
    * @returns true 表示清单有变化（界面需要重新读）
    */
   async apply(expense: string[], income: string[], detail: string[], full: string[],
     colorDetail?: Record<string, string>, colorCat?: Record<string, string>,
-    colorFlag?: Record<string, string>): Promise<boolean> {
+    colorFlag?: Record<string, string>,
+    detailMap?: Record<string, string[]>): Promise<boolean> {
     const exp: string[] = this.sanitize(expense);
     const inc: string[] = this.sanitize(income);
     const det: string[] = this.sanitize(detail);
     const all: string[] = this.sanitize(full);
-    if (exp.length === 0 && inc.length === 0 && det.length === 0 && all.length === 0) {
+    const dm: Map<string, string[]> = this.sanitizeDetailMap(detailMap);
+    if (exp.length === 0 && inc.length === 0 && det.length === 0 && all.length === 0 &&
+      dm.size === 0) {
       return false;
     }
     const cd: Map<string, string> = this.sanitizeColors(colorDetail);
@@ -215,7 +326,7 @@ export class CategoryStore {
     const cf: Map<string, string> = this.sanitizeColors(colorFlag);
     const beforeStr: string = JSON.stringify([this.expense, this.income, this.detail, this.full]) +
       this.serializeColors(this.colorDetail) + this.serializeColors(this.colorCat) +
-      this.serializeColors(this.colorFlag);
+      this.serializeColors(this.colorFlag) + this.serializeDetailMap(this.detailMap);
     if (exp.length > 0) {
       this.expense = exp;
     }
@@ -243,9 +354,12 @@ export class CategoryStore {
     if (cf.size > 0) {
       this.colorFlag = cf;
     }
+    if (dm.size > 0) {
+      this.detailMap = dm;
+    }
     const afterStr: string = JSON.stringify([this.expense, this.income, this.detail, this.full]) +
       this.serializeColors(this.colorDetail) + this.serializeColors(this.colorCat) +
-      this.serializeColors(this.colorFlag);
+      this.serializeColors(this.colorFlag) + this.serializeDetailMap(this.detailMap);
     const changed: boolean = afterStr !== beforeStr;
     if (this.prefs) {
       try {
@@ -256,6 +370,7 @@ export class CategoryStore {
         await this.prefs.put(KEY_COLOR_DETAIL, this.serializeColors(this.colorDetail));
         await this.prefs.put(KEY_COLOR_CAT, this.serializeColors(this.colorCat));
         await this.prefs.put(KEY_COLOR_FLAG, this.serializeColors(this.colorFlag));
+        await this.prefs.put(KEY_DETAIL_MAP, this.serializeDetailMap(this.detailMap));
         await this.prefs.flush();
       } catch (err) {
         // 缓存写失败不影响本次使用
@@ -280,6 +395,78 @@ export class CategoryStore {
   /** 明细节项（「新明细」单选字段）；没拉到过就返回空数组，界面据此隐藏明细区块 */
   getDetail(): string[] {
     return this.detail;
+  }
+
+  /** 有明细的项目名（detail_map 的键，保持服务端下发顺序；空数组 = 老服务端没下发） */
+  getDetailProjects(): string[] {
+    const out: string[] = [];
+    this.detailMap.forEach((v: string[], k: string) => {
+      out.push(k);
+    });
+    return out;
+  }
+
+  /**
+   * 把 detail_map 里的项目名对齐到分类清单里的写法。
+   *
+   * 词库表「项目一级」可能写成「购物日用」，而「新项目」选项是「🛒购物日用」；
+   * 记录里存的是后者。不做对齐的话，明细页筛「购物日用·线上」永远筛不到记录。
+   * 认不出来就原样返回（新项目还没进分类清单时也能用）。
+   */
+  canonicalProject(name: string): string {
+    if (name === undefined || name === null || name.length === 0) {
+      return '';
+    }
+    if (this.full.indexOf(name) >= 0) {
+      return name;
+    }
+    const want: string = this.aliasKey(name);
+    if (want.length === 0) {
+      return name;
+    }
+    for (const c of this.full) {
+      if (this.aliasKey(c) === want) {
+        return c;
+      }
+    }
+    return name;
+  }
+
+  /**
+   * 某个项目下的明细（明细唯一性 = 项目 + 明细，同名明细分属不同项目）。
+   *
+   * - 项目在 detail_map 里：返回该项目自己的明细，别的项目的同名明细不会串进来；
+   * - 项目不在里面（新建项目还没挂明细 / 未知项目）：返回空数组，界面就不显示明细区块；
+   * - 服务端完全没下发 detail_map（老版本）：退回全局 detail 列表，保持老行为。
+   *
+   * 项目名比对先精确匹配，再按去 emoji 的别名匹配 —— 词库表里写「购物日用」、
+   * 分类选项是「🛒购物日用」时也能对上。
+   */
+  getDetailsOf(project: string): string[] {
+    if (project === undefined || project === null || project.length === 0) {
+      return [];
+    }
+    if (this.detailMap.size === 0) {
+      return this.detail;
+    }
+    const hit: string[] | undefined = this.detailMap.get(project);
+    if (hit !== undefined) {
+      return hit;
+    }
+    const want: string = this.aliasKey(project);
+    if (want.length === 0) {
+      return [];
+    }
+    const keys: string[] = this.getDetailProjects();
+    for (const k of keys) {
+      if (this.aliasKey(k) === want) {
+        const list: string[] | undefined = this.detailMap.get(k);
+        if (list !== undefined) {
+          return list;
+        }
+      }
+    }
+    return [];
   }
 
   /** 「新明细」某个选项的底色；没配颜色返回 undefined（界面走灰色兜底） */

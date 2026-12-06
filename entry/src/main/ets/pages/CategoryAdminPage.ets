@@ -45,7 +45,7 @@ struct AdminFormDialog {
   initialFlag: string = '支出';
   initialProject: string = '';
   projectNames: string[] = [];
-  onConfirm?: (name: string, flag: string, project: string) => void;
+  onConfirm?: (name: string, flag: string, project: string, done?: () => void) => void;
   onDelete?: () => void;
   @State nameInput: string = '';
   @State pickedFlag: string = '支出';
@@ -101,8 +101,10 @@ struct AdminFormDialog {
       promptAction.showToast({ message: '请先选择项目', duration: 1800 });
       return;
     }
-    this.onConfirm?.(name, this.pickedFlag, this.pickedProject);
-    this.controller.close();
+    /** 不在这里关弹窗：校验失败（如「项目 X 下已有明细 Y」）要保留用户已输入的内容 */
+    this.onConfirm?.(name, this.pickedFlag, this.pickedProject, (): void => {
+      this.controller.close();
+    });
   }
 
   @Builder
@@ -475,8 +477,8 @@ export struct CategoryAdminContent {
         initialFlag: flag,
         initialProject: project,
         projectNames: this.allProjectNames(),
-        onConfirm: (n: string, f: string, pj: string): void => {
-          this.submitForm(mode, n, f, pj);
+        onConfirm: (n: string, f: string, pj: string, done?: () => void): void => {
+          this.submitForm(mode, n, f, pj, done);
         },
         onDelete: onDelete
       }),
@@ -542,7 +544,7 @@ export struct CategoryAdminContent {
   // ---------------- 写操作 ----------------
 
   private async submitForm(mode: AdminFormMode, name: string, flag: string,
-    project: string): Promise<void> {
+    project: string, done?: () => void): Promise<void> {
     if (this.busy) {
       return;
     }
@@ -570,13 +572,25 @@ export struct CategoryAdminContent {
         res = await client.adminUpdateDetail(this.editingId, name);
       }
       if (!res.ok) {
-        this.toast(res.error.length > 0 ? res.error : '保存失败');
+        const msg: string = res.error.length > 0 ? res.error : '保存失败';
+        if (mode === AdminFormMode.CreateDetail || mode === AdminFormMode.EditDetail) {
+          /**
+           * 明细的查重范围是「项目 + 明细」，服务端会回
+           * 「项目「X」下已有明细「Y」」这类文案 —— 原样展示，不在本地改写。
+           * 用弹窗而不是 2 秒 toast：这类文案带两个名字比较长，toast 容易漏看。
+           */
+          this.openConfirm('保存失败', msg, '知道了', (): void => {
+          });
+        } else {
+          this.toast(msg);
+        }
         return;
       }
       const tip: string = (mode === AdminFormMode.EditProject || mode === AdminFormMode.EditDetail) ?
         '已保存' : '已添加';
       this.toast(tip);
       await this.afterChange();
+      done?.();   // 仅在成功时关闭弹窗；失败保留输入内容让用户改
     } catch (e) {
       const err = e as Error;
       this.toast(`请求失败：${err.message}`);

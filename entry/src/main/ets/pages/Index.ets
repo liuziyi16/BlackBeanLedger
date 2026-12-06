@@ -10,6 +10,14 @@ import { CategoryAdminContent } from './CategoryAdminPage';
 import { SyncService } from '../common/SyncService';
 import { CategoryStore } from '../common/CategoryStore';
 
+/**
+ * 「项目·明细」复合标识的分隔符（中点 U+00B7）。
+ *
+ * 明细的唯一性是「项目 + 明细」组合：购物·线上 与 居家·线上 是两条不同的明细，
+ * 筛选/摘要都必须带项目前缀才区分得开。
+ */
+const DETAIL_SEP: string = '·';
+
 /** 分组后的记录结构 —— @Observed 使 records 属性变化可被框架追踪 */
 @Observed
 class RecordGroup {
@@ -82,7 +90,7 @@ struct Index {
   @State selectedDate: string = '';
   /** 组合筛选：日期范围前缀（''=全部 / 'YYYY' / 'YYYY-MM' / 'YYYY-MM-DD'） */
   @State filterDatePrefix: string = '';
-  /** 组合筛选：固定明细（''=全部） */
+  /** 组合筛选：固定明细（''=全部），值是「项目·明细」复合串 */
   @State filterDetail: string = '';
   /** 组合筛选：收支类型（''=全部 / expense / income） */
   @State filterType: string = '';
@@ -105,11 +113,11 @@ struct Index {
 
   /** 多选筛选：选中的项目（category，空=全部） */
   @State filterProjects: string[] = [];
-  /** 多选筛选：选中的明细（detail，空=全部） */
+  /** 多选筛选：选中的明细（「项目·明细」复合串，空=全部；同名明细不跨项目合并） */
   @State filterDetails: string[] = [];
   /** 项目可选项（来自服务端下发的「新项目」分类 + 记录中出现过的） */
   @State projectOptions: string[] = [];
-  /** 明细可选项（随选中项目联动：=选中项目下出现过的明细） */
+  /** 明细可选项（随选中项目联动：=选中项目下的「项目·明细」复合串） */
   @State detailOptions: string[] = [];
   /** 项目/明细筛选按钮上的摘要文字 */
   @State projectSummary: string = '全部项目';
@@ -273,19 +281,17 @@ struct Index {
     if (this.filterDatePrefix.length > 0) {
       list = list.filter((r: Record): boolean => r.date.startsWith(this.filterDatePrefix));
     }
-    // 固定明细（旧单选，保留兼容）
+    // 固定明细（旧单选，保留兼容）：值是「项目·明细」复合串
     if (this.filterDetail.length > 0) {
-      list = list.filter((r: Record): boolean =>
-        r.detail !== undefined && r.detail !== null && r.detail === this.filterDetail);
+      list = list.filter((r: Record): boolean => this.matchDetailKey(r, this.filterDetail));
     }
     // 项目多选（命中任一项目即保留）
     if (this.filterProjects.length > 0) {
       list = list.filter((r: Record): boolean => this.filterProjects.indexOf(r.category) >= 0);
     }
-    // 明细多选（命中任一个明细即保留）
+    // 明细多选（命中任一个「项目·明细」即保留，同名明细不跨项目合并）
     if (this.filterDetails.length > 0) {
-      list = list.filter((r: Record): boolean =>
-        r.detail !== undefined && r.detail !== null && this.filterDetails.indexOf(r.detail) >= 0);
+      list = list.filter((r: Record): boolean => this.matchAnyDetailKey(r));
     }
     // 收支类型
     if (this.filterType.length > 0) {
@@ -334,6 +340,46 @@ struct Index {
     }
     if (r.date !== undefined && r.date !== null && r.date.toLowerCase().indexOf(q) >= 0) {
       return true;
+    }
+    return false;
+  }
+
+  /** 记录拼成「项目·明细」复合标识；没有明细时返回空串 */
+  private detailKeyOf(r: Record): string {
+    if (r.detail === undefined || r.detail === null || r.detail.length === 0) {
+      return '';
+    }
+    if (r.category === undefined || r.category === null || r.category.length === 0) {
+      return r.detail;
+    }
+    return r.category + DETAIL_SEP + r.detail;
+  }
+
+  /**
+   * 一条记录是否命中某个明细筛选值。
+   *
+   * 值是「项目·明细」时拆开比 category + detail（购物·线上 不会命中 居家·线上）；
+   * 没有分隔符时按明细名跨项目匹配 —— 老服务端不下发 detail_map 时的兜底。
+   */
+  private matchDetailKey(r: Record, key: string): boolean {
+    if (key === undefined || key === null || key.length === 0) {
+      return false;
+    }
+    const i: number = key.indexOf(DETAIL_SEP);
+    if (i < 0) {
+      return r.detail !== undefined && r.detail !== null && r.detail === key;
+    }
+    const project: string = key.substring(0, i);
+    const detail: string = key.substring(i + DETAIL_SEP.length);
+    return r.category === project && r.detail !== undefined && r.detail !== null && r.detail === detail;
+  }
+
+  /** 多选明细里任意一项命中即保留 */
+  private matchAnyDetailKey(r: Record): boolean {
+    for (const key of this.filterDetails) {
+      if (this.matchDetailKey(r, key)) {
+        return true;
+      }
     }
     return false;
   }
@@ -715,17 +761,35 @@ struct Index {
     .padding({ left: 16, right: 16, bottom: 10 });
   }
 
-  /** 明细筛选选项：第 0 项「全部明细」，后面是服务端下发的明细节项 */
+  /**
+   * 明细筛选选项：第 0 项「全部明细」，后面是「项目·明细」复合串。
+   * 同名明细挂在不同项目下会各占一项（购物·线上 / 居家·线上），不合并。
+   */
   private detailFilterNames: string[] = ['全部明细'];
   private detailFilterOptions: SelectOption[] = [{ value: '全部明细' }];
 
-  /** 刷新明细筛选下拉项（同步后明细节项可能变化） */
+  /** 刷新明细筛选下拉项（同步后项目 / 明细可能变化） */
   private rebuildDetailFilterOptions(): void {
     const names: string[] = ['全部明细'];
     const opts: SelectOption[] = [{ value: '全部明细' }];
-    for (const d of CategoryStore.getInstance().getDetail()) {
-      names.push(d);
-      opts.push({ value: d });
+    const store: CategoryStore = CategoryStore.getInstance();
+    const projects: string[] = store.getDetailProjects();
+    if (projects.length > 0) {
+      for (const p of projects) {
+        // 项目名对齐到分类清单里的写法（'购物日用' -> '🛒购物日用'），否则筛不到记录
+        const display: string = store.canonicalProject(p);
+        for (const d of store.getDetailsOf(p)) {
+          const key: string = display + DETAIL_SEP + d;
+          names.push(key);
+          opts.push({ value: key });
+        }
+      }
+    } else {
+      // 老服务端没有 detail_map：退回全局明细名（匹配时按明细名跨项目命中）
+      for (const d of store.getDetail()) {
+        names.push(d);
+        opts.push({ value: d });
+      }
     }
     this.detailFilterNames = names;
     this.detailFilterOptions = opts;
@@ -756,27 +820,38 @@ struct Index {
   }
 
   /**
-   * 重建明细可选项（随选中项目联动）：
-   * 未选项目 → 服务端全量明细 + 记录中出现的明细；
-   * 选了项目 → 仅这些项目下历史记录出现过的明细。
+   * 重建明细可选项（随选中项目联动），值是「项目·明细」复合标识：
+   * 未选项目 → 服务端 detail_map 全量 + 记录中出现过的组合；
+   * 选了项目 → 仅这些项目下的组合（服务端下发的 + 历史记录里出现过的）。
+   *
+   * 老服务端不下发 detail_map 时退回「明细名」单值，匹配时按明细名跨项目命中。
    */
   private rebuildDetailOptions(): void {
+    const store: CategoryStore = CategoryStore.getInstance();
     const set: Set<string> = new Set<string>();
-    if (this.filterProjects.length === 0) {
-      for (const d of CategoryStore.getInstance().getDetail()) {
-        set.add(d);
-      }
-      for (const r of this.allRecords) {
-        if (r.detail !== undefined && r.detail !== null && r.detail.length > 0) {
-          set.add(r.detail);
+    const mapProjects: string[] = store.getDetailProjects();
+    if (mapProjects.length > 0) {
+      // 选了项目就只枚举选中的那些（用界面上的项目名，能走别名匹配）
+      const targets: string[] = this.filterProjects.length > 0 ? this.filterProjects : mapProjects;
+      for (const p of targets) {
+        const display: string = store.canonicalProject(p);
+        for (const d of store.getDetailsOf(p)) {
+          set.add(display + DETAIL_SEP + d);
         }
       }
     } else {
-      for (const r of this.allRecords) {
-        if (this.filterProjects.indexOf(r.category) >= 0 &&
-          r.detail !== undefined && r.detail !== null && r.detail.length > 0) {
-          set.add(r.detail);
-        }
+      for (const d of store.getDetail()) {
+        set.add(d);
+      }
+    }
+    // 历史记录里出现过的组合也要能筛到（明细后来被删、或服务端还没下发 detail_map）
+    for (const r of this.allRecords) {
+      if (this.filterProjects.length > 0 && this.filterProjects.indexOf(r.category) < 0) {
+        continue;
+      }
+      const key: string = this.detailKeyOf(r);
+      if (key.length > 0) {
+        set.add(key);
       }
     }
     this.detailOptions = Array.from(set).sort((a: string, b: string): number => a.localeCompare(b, 'zh-CN'));
@@ -788,7 +863,7 @@ struct Index {
     }
   }
 
-  /** 刷新项目/明细按钮上的摘要文字 */
+  /** 刷新项目/明细按钮上的摘要文字（明细摘要直接显示「项目·明细」复合串） */
   private updateFilterSummaries(): void {
     if (this.filterProjects.length === 0) {
       this.projectSummary = '全部项目';

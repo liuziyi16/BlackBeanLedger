@@ -196,8 +196,9 @@ export class SyncService {
       const detCats: string[] = detail.detail !== undefined && detail.detail !== null ? detail.detail : [];
       const allCats: string[] = detail.full !== undefined && detail.full !== null ? detail.full : [];
       // 颜色是旁路字段：老服务端不返回时是 undefined，apply 内部按「空即保留」处理
+      // detail_map 同理：项目 -> 明细 分组，缺省时记账页退回全局明细（老服务端兼容）
       await this.categoryStore.apply(expCats, incCats, detCats, allCats,
-        detail.color_detail, detail.color_cat, detail.color_flag);
+        detail.color_detail, detail.color_cat, detail.color_flag, detail.detail_map);
       return true;
     } catch (e) {
       return false;

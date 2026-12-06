@@ -86,11 +86,16 @@ export struct AddRecordContent {
   }
 
   /**
-   * 重新读一次明细节项（可能 18 个以上，由服务端「新明细」字段下发）。
-   * 编辑记录时若它已有的明细不在最新选项里，补一个进去，别让用户看不到。
+   * 重新读一次当前项目下的明细节项。
+   *
+   * 明细唯一性是「项目 + 明细」组合：选「🛒购物日用」只显示购物下的明细，
+   * 别的项目里的同名明细（居家·线上）不会串进来。
+   *
+   * 编辑记录时若它已有的明细不在最新选项里（历史数据 / 明细已被删），
+   * 补一个进去，别让用户看不到。
    */
   private reloadDetailOptions(): void {
-    const latest: string[] = CategoryStore.getInstance().getDetail();
+    const latest: string[] = CategoryStore.getInstance().getDetailsOf(this.selectedCategory);
     const cur: string = this.selectedDetail;
     const merged: string[] = [];
     if (cur.length > 0 && latest.indexOf(cur) < 0) {
@@ -108,6 +113,20 @@ export struct AddRecordContent {
     }
     this.detailSelectNames = names;
     this.detailSelectOptions = opts;
+  }
+
+  /**
+   * 切换项目后的联动：已选明细不属于新项目就清空，再按新项目重读选项。
+   * （不清空的话「购物·线上」会跟着跑到「居家」记录上，服务端查重/统计都会串项目）
+   */
+  private onProjectChanged(): void {
+    if (this.selectedDetail.length > 0) {
+      const owned: string[] = CategoryStore.getInstance().getDetailsOf(this.selectedCategory);
+      if (owned.indexOf(this.selectedDetail) < 0) {
+        this.selectedDetail = '';
+      }
+    }
+    this.reloadDetailOptions();
   }
 
   /** 明细区块只在「支出」且已拿到选项时显示 —— 明细选项全是支出语义（房贷/电费/车险…） */
@@ -146,6 +165,8 @@ export struct AddRecordContent {
     this.selectedDate = new Date();
     this.displayDate = DateUtil.formatDateTimeShort(this.selectedDate);
     this.rebuildCategoryNames();
+    // 分类回到第一个项目，明细选项要跟着换（否则还留着上一个项目的明细）
+    this.reloadDetailOptions();
   }
 
   private switchTab(type: 'expense' | 'income'): void {
@@ -154,6 +175,8 @@ export struct AddRecordContent {
     this.rebuildCategoryNames();
     // 明细跟着类型走：支出页选的「装修」不能带到收入记录上
     this.selectedDetail = '';
+    // 项目也换了（支出/收入两套），明细选项必须按新项目重取
+    this.reloadDetailOptions();
   }
 
   /** 先选日期，确定后接着选时间，合并成完整时间戳 */
@@ -350,6 +373,7 @@ export struct AddRecordContent {
               .onSelect((index: number) => {
                 if (index >= 0 && index < this.categoryNames.length) {
                   this.selectedCategory = this.categoryNames[index];
+                  this.onProjectChanged();
                 }
               });
           }
