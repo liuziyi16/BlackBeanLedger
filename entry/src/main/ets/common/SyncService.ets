@@ -78,18 +78,7 @@ export class SyncService {
     const problems: string[] = [];
     try {
       // ---------- 0. 刷新分类（NocoDB 里加了分类，App 不用重编就能选到） ----------
-      try {
-        const detail: CatsDetail = await client.catsDetail();
-        const expCats: string[] = detail.expense !== undefined && detail.expense !== null ? detail.expense : [];
-        const incCats: string[] = detail.income !== undefined && detail.income !== null ? detail.income : [];
-        const detCats: string[] = detail.detail !== undefined && detail.detail !== null ? detail.detail : [];
-        const allCats: string[] = detail.full !== undefined && detail.full !== null ? detail.full : [];
-        // 颜色是旁路字段：老服务端不返回时是 undefined，apply 内部按「空即保留」处理
-        await this.categoryStore.apply(expCats, incCats, detCats, allCats,
-          detail.color_detail, detail.color_cat, detail.color_flag);
-      } catch (e) {
-        // 分类刷新失败不影响记账与同步
-      }
+      await this.refreshCategories();
 
       // ---------- 1. 推删除 ----------
       const delItems: PushItem[] = [];
@@ -185,6 +174,33 @@ export class SyncService {
       return { ok: false, pushed: pushed, pulled: pulled, skipped: skipped, message: msg };
     } finally {
       this.running = false;
+    }
+  }
+
+  /**
+   * 刷新全局分类缓存（CategoryStore）。
+   *
+   * 抽成公开方法，除了同步流程调用，分类维护页 CRUD 成功后来一发，
+   * 记账页的「分类 / 明细」下拉立刻就能选到新加的项 / 新改的名。
+   * 失败只返回 false，不抛 —— 分类刷新失败不该阻断记账与同步。
+   */
+  async refreshCategories(): Promise<boolean> {
+    if (!this.config.isReady()) {
+      return false;
+    }
+    const client: NocoClient = new NocoClient(this.config.getServerUrl(), this.config.getApiKey());
+    try {
+      const detail: CatsDetail = await client.catsDetail();
+      const expCats: string[] = detail.expense !== undefined && detail.expense !== null ? detail.expense : [];
+      const incCats: string[] = detail.income !== undefined && detail.income !== null ? detail.income : [];
+      const detCats: string[] = detail.detail !== undefined && detail.detail !== null ? detail.detail : [];
+      const allCats: string[] = detail.full !== undefined && detail.full !== null ? detail.full : [];
+      // 颜色是旁路字段：老服务端不返回时是 undefined，apply 内部按「空即保留」处理
+      await this.categoryStore.apply(expCats, incCats, detCats, allCats,
+        detail.color_detail, detail.color_cat, detail.color_flag);
+      return true;
+    } catch (e) {
+      return false;
     }
   }
 

@@ -1,0 +1,949 @@
+import { promptAction } from '@kit.ArkUI';
+import {
+  NocoClient, AdminProject, AdminDetail, AdminTreeResult, AdminOpResult
+} from '../common/NocoClient';
+import { CategoryStore } from '../common/CategoryStore';
+import { SyncConfig } from '../common/SyncConfig';
+import { SyncService } from '../common/SyncService';
+import { TabSwitcher } from '../components/TabSwitcher';
+
+/** 服务端色值只认 #rrggbb，其它一律退回主题色（NocoDB 里可能配了非法值） */
+function isHexColor(c: string): boolean {
+  if (c === undefined || c === null || c.length !== 7 || c.charAt(0) !== '#') {
+    return false;
+  }
+  const body: string = c.substring(1).toLowerCase();
+  for (let i = 0; i < body.length; i++) {
+    const ch: string = body.charAt(i);
+    const ok: boolean = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+    if (!ok) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** 弹窗要做的四种事：新建/改项目、新建/改明细 */
+enum AdminFormMode {
+  CreateProject = 0,
+  EditProject = 1,
+  CreateDetail = 2,
+  EditDetail = 3
+}
+
+/**
+ * 新建 / 编辑弹窗（项目与明细共用）
+ *
+ * 明细模式必须选项目：下拉第 0 项是「请选择项目（必选）」占位，
+ * 没选就点保存只提示、不发请求 —— 这是用户的硬要求。
+ */
+@CustomDialog
+struct AdminFormDialog {
+  controller: CustomDialogController;
+  mode: AdminFormMode = AdminFormMode.CreateProject;
+  initialName: string = '';
+  initialFlag: string = '支出';
+  initialProject: string = '';
+  projectNames: string[] = [];
+  onConfirm?: (name: string, flag: string, project: string) => void;
+  onDelete?: () => void;
+  @State nameInput: string = '';
+  @State pickedFlag: string = '支出';
+  @State pickedProject: string = '';
+  @State projectOptions: SelectOption[] = [{ value: '请选择项目（必选）' }];
+  @State projectIndex: number = 0;
+
+  aboutToAppear(): void {
+    this.nameInput = this.initialName;
+    this.pickedFlag = this.initialFlag.length > 0 ? this.initialFlag : '支出';
+    const opts: SelectOption[] = [{ value: '请选择项目（必选）' }];
+    for (const n of this.projectNames) {
+      opts.push({ value: n });
+    }
+    this.projectOptions = opts;
+    if (this.initialProject.length > 0) {
+      const idx: number = this.projectNames.indexOf(this.initialProject);
+      if (idx >= 0) {
+        this.projectIndex = idx + 1;
+        this.pickedProject = this.initialProject;
+      }
+    }
+  }
+
+  private isProjectMode(): boolean {
+    return this.mode === AdminFormMode.CreateProject || this.mode === AdminFormMode.EditProject;
+  }
+
+  private isEdit(): boolean {
+    return this.mode === AdminFormMode.EditProject || this.mode === AdminFormMode.EditDetail;
+  }
+
+  private title(): string {
+    if (this.mode === AdminFormMode.CreateProject) {
+      return '新建项目';
+    }
+    if (this.mode === AdminFormMode.EditProject) {
+      return '编辑项目';
+    }
+    if (this.mode === AdminFormMode.CreateDetail) {
+      return '新建明细';
+    }
+    return '编辑明细';
+  }
+
+  private submit(): void {
+    const name: string = this.nameInput.trim();
+    if (name.length === 0) {
+      promptAction.showToast({ message: '请输入名称', duration: 1500 });
+      return;
+    }
+    if (!this.isProjectMode() && this.pickedProject.length === 0) {
+      promptAction.showToast({ message: '请先选择项目', duration: 1800 });
+      return;
+    }
+    this.onConfirm?.(name, this.pickedFlag, this.pickedProject);
+    this.controller.close();
+  }
+
+  @Builder
+  flagChip(label: string) {
+    Row() {
+      Text(label)
+        .fontSize(14)
+        .fontColor(this.pickedFlag === label ? $r('app.color.text_on_dark') : $r('app.color.text_medium'))
+    }
+    .padding({ left: 22, right: 22, top: 9, bottom: 9 })
+    .borderRadius(16)
+    .backgroundColor(this.pickedFlag === label ?
+      (label === '收入' ? $r('app.color.income_green') : $r('app.color.expense_red')) :
+      $r('app.color.page_background'))
+    .margin({ right: 10 })
+    .onClick(() => {
+      this.pickedFlag = label;
+    });
+  }
+
+  build() {
+    Column() {
+      Text(this.title())
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.text_primary'))
+        .width('100%')
+        .textAlign(TextAlign.Center)
+        .margin({ bottom: 18 });
+
+      // 名称
+      Text(this.isProjectMode() ? '项目名称' : '明细名称')
+        .fontSize(13)
+        .fontColor($r('app.color.text_secondary'))
+        .width('100%');
+      TextInput({ placeholder: '最多 12 个字', text: this.nameInput })
+        .fontSize(16)
+        .fontColor($r('app.color.text_primary'))
+        .placeholderColor($r('app.color.text_secondary'))
+        .maxLength(12)
+        .width('100%')
+        .backgroundColor($r('app.color.page_background'))
+        .borderRadius(10)
+        .margin({ top: 6, bottom: 16 })
+        .onChange((value: string) => {
+          this.nameInput = value;
+        });
+
+      // 收支（项目）
+      if (this.isProjectMode()) {
+        Text('收支')
+          .fontSize(13)
+          .fontColor($r('app.color.text_secondary'))
+          .width('100%');
+        Row() {
+          this.flagChip('支出')
+          this.flagChip('收入')
+        }
+        .width('100%')
+        .margin({ top: 8, bottom: 16 });
+      }
+
+      // 所属项目（明细，必选）
+      if (!this.isProjectMode()) {
+        Text('所属项目（必选）')
+          .fontSize(13)
+          .fontColor($r('app.color.text_secondary'))
+          .width('100%');
+        Select(this.projectOptions)
+          .selected(this.projectIndex)
+          .value(this.pickedProject.length > 0 ? this.pickedProject : '请选择项目（必选）')
+          .fontColor(this.pickedProject.length > 0 ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
+          .font({ size: 15 })
+          .width('100%')
+          .backgroundColor($r('app.color.page_background'))
+          .margin({ top: 6, bottom: 16 })
+          .onSelect((index: number) => {
+            this.projectIndex = index;
+            if (index <= 0) {
+              this.pickedProject = '';
+            } else if (index - 1 < this.projectNames.length) {
+              this.pickedProject = this.projectNames[index - 1];
+            }
+          });
+      }
+
+      // 底部按钮
+      Row() {
+        if (this.isEdit() && this.onDelete !== undefined) {
+          Text('删除')
+            .fontSize(15)
+            .fontColor($r('app.color.expense_red'))
+            .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+            .onClick(() => {
+              this.controller.close();
+              this.onDelete?.();
+            });
+        }
+        Blank();
+        Button('取消')
+          .fontSize(15)
+          .fontColor($r('app.color.text_medium'))
+          .backgroundColor($r('app.color.page_background'))
+          .height(40)
+          .margin({ right: 10 })
+          .onClick(() => {
+            this.controller.close();
+          });
+        Button('保存')
+          .fontSize(15)
+          .fontColor($r('app.color.text_on_dark'))
+          .backgroundColor($r('app.color.accent_orange'))
+          .height(40)
+          .onClick(() => {
+            this.submit();
+          });
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center);
+    }
+    .width('92%')
+    .padding({ left: 20, right: 20, top: 20, bottom: 16 })
+    .backgroundColor($r('app.color.card_background'))
+    .borderRadius(16);
+  }
+}
+
+/** 删除确认弹窗（级联删除 / 明细在用都走这个） */
+@CustomDialog
+struct AdminConfirmDialog {
+  controller: CustomDialogController;
+  title: string = '';
+  message: string = '';
+  okText: string = '确定';
+  onConfirm?: () => void;
+
+  build() {
+    Column() {
+      Text(this.title)
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.text_primary'))
+        .width('100%')
+        .textAlign(TextAlign.Center)
+        .margin({ bottom: 12 });
+
+      Text(this.message)
+        .fontSize(14)
+        .fontColor($r('app.color.text_medium'))
+        .width('100%')
+        .textAlign(TextAlign.Center)
+        .lineHeight(21)
+        .margin({ bottom: 20 });
+
+      Row() {
+        Button('取消')
+          .fontSize(15)
+          .fontColor($r('app.color.text_medium'))
+          .backgroundColor($r('app.color.page_background'))
+          .height(40)
+          .layoutWeight(1)
+          .margin({ right: 10 })
+          .onClick(() => {
+            this.controller.close();
+          });
+        Button(this.okText)
+          .fontSize(15)
+          .fontColor($r('app.color.text_on_dark'))
+          .backgroundColor($r('app.color.expense_red'))
+          .height(40)
+          .layoutWeight(1)
+          .onClick(() => {
+            this.onConfirm?.();
+            this.controller.close();
+          });
+      }
+      .width('100%');
+    }
+    .width('86%')
+    .padding({ left: 20, right: 20, top: 20, bottom: 16 })
+    .backgroundColor($r('app.color.card_background'))
+    .borderRadius(16);
+  }
+}
+
+/**
+ * 分类维护内容组件（底部 Tab 第 2 个，与统计 / 设置并列）
+ *
+ * 数据来自服务端 /admin/tree（项目 = 词库「项目一级」，明细 = 词库「明细二级」），
+ * 增删改全部走 /admin/* 契约；每次成功都刷新 CategoryStore 缓存，
+ * 记账页的下拉立刻能选到新项目 / 新明细。
+ */
+@Component
+export struct CategoryAdminContent {
+  /** 当前查看的收支类型 */
+  @State currentType: 'expense' | 'income' = 'expense';
+  /** 服务端返回的完整树（两种收支都在里面，按 currentType 过滤显示） */
+  @State allProjects: AdminProject[] = [];
+  @State isLoading: boolean = true;
+  @State errorMsg: string = '';
+  /** 当前展开的项目 id（0 = 全部收起） */
+  @State expandedId: number = 0;
+  /** 数据版本：参与 ForEach key，改名 / 改色 / 换项目后强制重建 */
+  @State version: number = 0;
+  /** 有请求在跑，避免连点重复提交 */
+  @State busy: boolean = false;
+
+  private config: SyncConfig = SyncConfig.getInstance();
+  private categoryStore: CategoryStore = CategoryStore.getInstance();
+  /** 正在编辑的行 id（0 = 新建）；弹窗回调是同步的，读这个字段即可 */
+  private editingId: number = 0;
+  private formController: CustomDialogController = new CustomDialogController({
+    builder: AdminFormDialog({
+      mode: AdminFormMode.CreateProject,
+      initialName: '',
+      initialFlag: '支出',
+      initialProject: '',
+      projectNames: []
+    }),
+    autoCancel: true,
+    alignment: DialogAlignment.Center,
+    customStyle: true,
+    cornerRadius: 16
+  });
+  private confirmController: CustomDialogController = new CustomDialogController({
+    builder: AdminConfirmDialog({
+      title: '',
+      message: '',
+      okText: '确定'
+    }),
+    autoCancel: true,
+    alignment: DialogAlignment.Center,
+    customStyle: true,
+    cornerRadius: 16
+  });
+
+  aboutToAppear(): void {
+    this.loadTree(true);
+  }
+
+  // ---------------- 数据 ----------------
+
+  private toast(msg: string): void {
+    promptAction.showToast({ message: msg, duration: 2000 });
+  }
+
+  private makeClient(): NocoClient | null {
+    if (!this.config.isReady()) {
+      return null;
+    }
+    return new NocoClient(this.config.getServerUrl(), this.config.getApiKey());
+  }
+
+  private flagWord(): string {
+    return this.currentType === 'income' ? '收入' : '支出';
+  }
+
+  private filteredProjects(): AdminProject[] {
+    const want: string = this.flagWord();
+    const out: AdminProject[] = [];
+    for (const p of this.allProjects) {
+      if (p.flag === want) {
+        out.push(p);
+      }
+    }
+    return out;
+  }
+
+  private detailTotal(): number {
+    let n: number = 0;
+    for (const p of this.filteredProjects()) {
+      n += p.details.length;
+    }
+    return n;
+  }
+
+  /** 明细可以挂到任意项目下，所以下拉给全部项目名 */
+  private allProjectNames(): string[] {
+    const names: string[] = [];
+    for (const p of this.allProjects) {
+      names.push(p.name);
+    }
+    return names;
+  }
+
+  private existsProjectId(id: number): boolean {
+    for (const p of this.allProjects) {
+      if (p.id === id) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async loadTree(showLoading: boolean): Promise<void> {
+    if (showLoading) {
+      this.isLoading = true;
+    }
+    this.errorMsg = '';
+    const client: NocoClient | null = this.makeClient();
+    if (client === null) {
+      this.allProjects = [];
+      this.isLoading = false;
+      this.errorMsg = '未配置同步服务器，请先到「设置 → 数据同步」填写地址与 API Key';
+      return;
+    }
+    try {
+      const res: AdminTreeResult = await client.adminTree();
+      if (!res.ok) {
+        this.errorMsg = res.error.length > 0 ? res.error : '加载分类失败';
+      } else {
+        this.allProjects = res.projects;
+        this.version++;
+        if (this.expandedId > 0 && !this.existsProjectId(this.expandedId)) {
+          this.expandedId = 0;
+        }
+      }
+    } catch (e) {
+      const err = e as Error;
+      this.errorMsg = `加载分类失败：${err.message}`;
+    } finally {
+      this.isLoading = false;
+    }
+  }
+
+  /** CRUD 成功后的统一收尾：刷新全局分类缓存 + 重拉树 */
+  private async afterChange(): Promise<void> {
+    try {
+      // 同一份 CategoryStore.apply 链路（服务端 catsDetail -> 缓存），
+      // 记账页 / 明细页下次读到的就是最新分类与颜色
+      await SyncService.getInstance().refreshCategories();
+    } catch (e) {
+      // 缓存刷新失败不阻塞：本页的树已经是最新的
+    }
+    await this.loadTree(false);
+  }
+
+  // ---------------- 颜色 ----------------
+
+  private flagColor(word: string): string {
+    const c: string | undefined = this.categoryStore.getFlagColor(word);
+    return c === undefined ? '' : c;
+  }
+
+  private bgOf(color: string, fallback: ResourceColor): ResourceColor {
+    return isHexColor(color) ? color : fallback;
+  }
+
+  /** 服务端色值是动态值，文字色只能按亮度取黑或白（与 TabSwitcher 同一套规则） */
+  private textOn(color: string): ResourceColor {
+    if (!isHexColor(color)) {
+      return $r('app.color.text_primary');
+    }
+    const hex: string = color.substring(1);
+    const r: number = parseInt(hex.substring(0, 2), 16);
+    const g: number = parseInt(hex.substring(2, 4), 16);
+    const b: number = parseInt(hex.substring(4, 6), 16);
+    const lum: number = 0.299 * r + 0.587 * g + 0.114 * b;
+    return lum > 150 ? '#FF1A1A1A' : '#FFFFFFFF';
+  }
+
+  // ---------------- 弹窗 ----------------
+
+  private openForm(mode: AdminFormMode, name: string, flag: string, project: string,
+    onDelete?: () => void): void {
+    this.formController = new CustomDialogController({
+      builder: AdminFormDialog({
+        mode: mode,
+        initialName: name,
+        initialFlag: flag,
+        initialProject: project,
+        projectNames: this.allProjectNames(),
+        onConfirm: (n: string, f: string, pj: string): void => {
+          this.submitForm(mode, n, f, pj);
+        },
+        onDelete: onDelete
+      }),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      customStyle: true,
+      cornerRadius: 16
+    });
+    this.formController.open();
+  }
+
+  private newProject(): void {
+    this.editingId = 0;
+    this.openForm(AdminFormMode.CreateProject, '', this.flagWord(), '', undefined);
+  }
+
+  private editProject(p: AdminProject): void {
+    this.editingId = p.id;
+    this.openForm(AdminFormMode.EditProject, p.name, p.flag, '', (): void => {
+      this.askDeleteProject(p);
+    });
+  }
+
+  /** 从项目里加明细：项目已预选 */
+  private newDetailOf(projectName: string): void {
+    this.editingId = 0;
+    this.openForm(AdminFormMode.CreateDetail, '', this.flagWord(), projectName, undefined);
+  }
+
+  /** 顶部「＋ 明细」：不预选项目，必须在下拉里选一个 */
+  private newDetailTop(): void {
+    if (this.allProjects.length === 0) {
+      this.toast('还没有项目，请先新建项目');
+      return;
+    }
+    this.editingId = 0;
+    this.openForm(AdminFormMode.CreateDetail, '', this.flagWord(), '', undefined);
+  }
+
+  private editDetail(d: AdminDetail, p: AdminProject): void {
+    this.editingId = d.id;
+    this.openForm(AdminFormMode.EditDetail, d.name, p.flag, p.name, (): void => {
+      this.askDeleteDetail(d);
+    });
+  }
+
+  private openConfirm(title: string, message: string, okText: string, onOk: () => void): void {
+    this.confirmController = new CustomDialogController({
+      builder: AdminConfirmDialog({
+        title: title,
+        message: message,
+        okText: okText,
+        onConfirm: onOk
+      }),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      customStyle: true,
+      cornerRadius: 16
+    });
+    this.confirmController.open();
+  }
+
+  // ---------------- 写操作 ----------------
+
+  private async submitForm(mode: AdminFormMode, name: string, flag: string,
+    project: string): Promise<void> {
+    if (this.busy) {
+      return;
+    }
+    const client: NocoClient | null = this.makeClient();
+    if (client === null) {
+      this.toast('未配置同步服务器，请先到「设置 → 数据同步」填写');
+      return;
+    }
+    this.busy = true;
+    try {
+      let res: AdminOpResult = new AdminOpResult();
+      if (mode === AdminFormMode.CreateProject) {
+        res = await client.adminCreateProject(name, flag);
+      } else if (mode === AdminFormMode.EditProject) {
+        res = await client.adminUpdateProject(this.editingId, name, flag);
+      } else if (mode === AdminFormMode.CreateDetail) {
+        if (project.length === 0) {
+          this.toast('请先选择项目');
+          return;
+        }
+        res = await client.adminCreateDetail(project, name);
+      } else if (project.length > 0) {
+        res = await client.adminUpdateDetail(this.editingId, name, project);
+      } else {
+        res = await client.adminUpdateDetail(this.editingId, name);
+      }
+      if (!res.ok) {
+        this.toast(res.error.length > 0 ? res.error : '保存失败');
+        return;
+      }
+      const tip: string = (mode === AdminFormMode.EditProject || mode === AdminFormMode.EditDetail) ?
+        '已保存' : '已添加';
+      this.toast(tip);
+      await this.afterChange();
+    } catch (e) {
+      const err = e as Error;
+      this.toast(`请求失败：${err.message}`);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private askDeleteProject(p: AdminProject): void {
+    const n: number = p.details.length;
+    if (n > 0) {
+      this.openConfirm('删除项目',
+        `该项目下有 ${n} 个明细，将一并删除。历史记账记录不会被删除，但会失去这个项目名。`,
+        '确认删除', (): void => {
+          this.doDeleteProject(p.id, true);
+        });
+    } else {
+      this.openConfirm('删除项目', `确认删除项目「${p.name}」？`, '确认删除', (): void => {
+        this.doDeleteProject(p.id, false);
+      });
+    }
+  }
+
+  private async doDeleteProject(id: number, force: boolean): Promise<void> {
+    if (this.busy) {
+      return;
+    }
+    const client: NocoClient | null = this.makeClient();
+    if (client === null) {
+      this.toast('未配置同步服务器，请先到「设置 → 数据同步」填写');
+      return;
+    }
+    this.busy = true;
+    try {
+      const res: AdminOpResult = await client.adminDeleteProject(id, force);
+      if (!res.ok) {
+        if (res.needCascade && !force) {
+          // 本地树过期（别处刚加了明细）时以服务端数字为准，再确认一次
+          this.openConfirm('删除项目',
+            `该项目下有 ${res.detailCount} 个明细，将一并删除`, '仍然删除', (): void => {
+              this.doDeleteProject(id, true);
+            });
+        } else {
+          this.toast(res.error.length > 0 ? res.error : '删除失败');
+        }
+        return;
+      }
+      this.expandedId = 0;
+      this.toast(res.recordsAffected > 0 ? `已删除，${res.recordsAffected} 条历史记录受影响` : '已删除');
+      await this.afterChange();
+    } catch (e) {
+      const err = e as Error;
+      this.toast(`请求失败：${err.message}`);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private askDeleteDetail(d: AdminDetail): void {
+    this.openConfirm('删除明细', `确认删除明细「${d.name}」？`, '确认删除', (): void => {
+      this.doDeleteDetail(d.id, false);
+    });
+  }
+
+  private async doDeleteDetail(id: number, force: boolean): Promise<void> {
+    if (this.busy) {
+      return;
+    }
+    const client: NocoClient | null = this.makeClient();
+    if (client === null) {
+      this.toast('未配置同步服务器，请先到「设置 → 数据同步」填写');
+      return;
+    }
+    this.busy = true;
+    try {
+      const res: AdminOpResult = await client.adminDeleteDetail(id, force);
+      if (!res.ok) {
+        if (res.inUse > 0 && !force) {
+          this.openConfirm('删除明细',
+            `有 ${res.inUse} 条记账记录使用了该明细，确认后仍要删除？`, '仍然删除', (): void => {
+              this.doDeleteDetail(id, true);
+            });
+        } else {
+          this.toast(res.error.length > 0 ? res.error : '删除失败');
+        }
+        return;
+      }
+      this.toast(res.recordsAffected > 0 ? `已删除，${res.recordsAffected} 条记录受影响` : '已删除');
+      await this.afterChange();
+    } catch (e) {
+      const err = e as Error;
+      this.toast(`请求失败：${err.message}`);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  // ---------------- 视图 ----------------
+
+  @Builder
+  buildHeader() {
+    Row() {
+      Text('🏷️ 分类维护')
+        .fontSize(18)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.text_primary'));
+
+      Blank();
+
+      Row() {
+        Text('＋ 明细')
+          .fontSize(13)
+          .fontColor($r('app.color.accent_orange'));
+      }
+      .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+      .borderRadius(14)
+      .backgroundColor($r('app.color.category_bg_selected'))
+      .margin({ right: 8 })
+      .onClick(() => {
+        this.newDetailTop();
+      });
+
+      Button() {
+        Text('🔄').fontSize(16);
+      }
+      .type(ButtonType.Circle)
+      .backgroundColor($r('app.color.page_background'))
+      .width(34)
+      .height(34)
+      .onClick(() => {
+        this.loadTree(true);
+      });
+    }
+    .width('100%')
+    .height(48)
+    .padding({ left: 16, right: 12 })
+    .alignItems(VerticalAlign.Center);
+  }
+
+  @Builder
+  buildLoading() {
+    Column() {
+      LoadingProgress()
+        .width(36)
+        .height(36)
+        .color($r('app.color.accent_orange'));
+      Text('加载中…')
+        .fontSize(13)
+        .fontColor($r('app.color.text_secondary'))
+        .margin({ top: 10 });
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .justifyContent(FlexAlign.Center);
+  }
+
+  @Builder
+  buildError() {
+    Column() {
+      Text('⚠️').fontSize(38);
+      Text(this.errorMsg)
+        .fontSize(14)
+        .fontColor($r('app.color.text_secondary'))
+        .textAlign(TextAlign.Center)
+        .margin({ top: 12, left: 32, right: 32 });
+      Button('重试')
+        .fontSize(14)
+        .fontColor($r('app.color.accent_orange'))
+        .backgroundColor($r('app.color.category_bg_selected'))
+        .height(38)
+        .margin({ top: 16 })
+        .onClick(() => {
+          this.loadTree(true);
+        });
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .justifyContent(FlexAlign.Center);
+  }
+
+  @Builder
+  buildEmpty() {
+    Column() {
+      Text('🗂').fontSize(40);
+      Text(this.currentType === 'income' ? '还没有收入项目' : '还没有支出项目')
+        .fontSize(14)
+        .fontColor($r('app.color.text_secondary'))
+        .margin({ top: 10 });
+      Text('点下方「＋ 新建项目」添加')
+        .fontSize(12)
+        .fontColor($r('app.color.text_light'))
+        .margin({ top: 6 });
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .justifyContent(FlexAlign.Center);
+  }
+
+  @Builder
+  buildDetailChips(p: AdminProject) {
+    Flex({ wrap: FlexWrap.Wrap }) {
+      if (p.details.length === 0) {
+        Text('暂无明细')
+          .fontSize(12)
+          .fontColor($r('app.color.text_light'))
+          .padding({ top: 6, bottom: 6, right: 8 })
+          .margin({ bottom: 6 });
+      }
+      ForEach(p.details, (d: AdminDetail) => {
+        Text(d.name)
+          .fontSize(12)
+          .fontColor(this.textOn(d.color.length > 0 ? d.color : p.color))
+          .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+          .borderRadius(14)
+          .backgroundColor(this.bgOf(d.color.length > 0 ? d.color : p.color,
+            $r('app.color.page_background')))
+          .margin({ right: 8, bottom: 6 })
+          .onClick(() => {
+            this.editDetail(d, p);
+          });
+      }, (d: AdminDetail) => `${p.id}_${d.id}_${this.version}_${d.name}_${d.color}`);
+
+      Text('＋ 添加明细')
+        .fontSize(12)
+        .fontColor($r('app.color.accent_orange'))
+        .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+        .borderRadius(14)
+        .border({ width: 1, color: $r('app.color.accent_orange'), style: BorderStyle.Dashed })
+        .margin({ right: 8, bottom: 6 })
+        .onClick(() => {
+          this.newDetailOf(p.name);
+        });
+    }
+    .width('100%')
+    .padding({ top: 4 });
+  }
+
+  @Builder
+  buildProjectCard(p: AdminProject) {
+    Column() {
+      Row() {
+        Row() {
+          Text(p.name)
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.textOn(p.color))
+            .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+            .borderRadius(8)
+            .backgroundColor(this.bgOf(p.color, $r('app.color.page_background')));
+          Text(`${p.details.length} 个明细`)
+            .fontSize(12)
+            .fontColor($r('app.color.text_secondary'))
+            .margin({ left: 8 });
+          Blank();
+          Text(this.expandedId === p.id ? '▴' : '▾')
+            .fontSize(13)
+            .fontColor($r('app.color.arrow_chevron'))
+            .margin({ right: 4 });
+        }
+        .layoutWeight(1)
+        .height(40)
+        .alignItems(VerticalAlign.Center)
+        .onClick(() => {
+          this.expandedId = this.expandedId === p.id ? 0 : p.id;
+        });
+
+        Text('✏️')
+          .fontSize(14)
+          .padding({ left: 8, right: 8, top: 8, bottom: 8 })
+          .onClick(() => {
+            this.editProject(p);
+          });
+        Text('🗑')
+          .fontSize(14)
+          .padding({ left: 8, right: 8, top: 8, bottom: 8 })
+          .onClick(() => {
+            this.askDeleteProject(p);
+          });
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center);
+
+      if (this.expandedId === p.id) {
+        Divider()
+          .color($r('app.color.divider'))
+          .margin({ top: 2, bottom: 8 });
+        this.buildDetailChips(p);
+      }
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+    .backgroundColor($r('app.color.card_background'))
+    .borderRadius(14)
+    .margin({ left: 14, right: 14, top: 5, bottom: 5 });
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column() {
+        this.buildHeader();
+
+        TabSwitcher({
+          currentType: this.currentType,
+          onChange: (t: 'expense' | 'income'): void => {
+            if (this.currentType !== t) {
+              this.currentType = t;
+              this.expandedId = 0;
+            }
+          },
+          incomeColor: this.flagColor('收入'),
+          expenseColor: this.flagColor('支出')
+        });
+
+        Row() {
+          Text(`${this.filteredProjects().length} 个项目 · ${this.detailTotal()} 个明细`)
+            .fontSize(12)
+            .fontColor($r('app.color.text_secondary'));
+          Blank();
+          Text('点项目展开 · 点明细编辑')
+            .fontSize(11)
+            .fontColor($r('app.color.text_light'));
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 8, bottom: 2 });
+
+        if (this.isLoading) {
+          this.buildLoading();
+        } else if (this.errorMsg.length > 0) {
+          this.buildError();
+        } else if (this.filteredProjects().length === 0) {
+          this.buildEmpty();
+        } else {
+          Scroll() {
+            Column() {
+              ForEach(this.filteredProjects(), (p: AdminProject) => {
+                this.buildProjectCard(p);
+              }, (p: AdminProject) =>
+                  `${p.id}_${this.version}_${this.expandedId === p.id ? 'open' : 'close'}_${p.flag}_${p.name}_${p.details.length}_${p.color}`);
+            }
+            .width('100%')
+            // 给底部悬浮按钮让位
+            .padding({ bottom: 84 });
+          }
+          .layoutWeight(1)
+          .width('100%')
+          .scrollBar(BarState.Off);
+        }
+      }
+      .width('100%')
+      .height('100%');
+
+      Button('＋ 新建项目')
+        .fontSize(15)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_on_dark'))
+        .backgroundColor($r('app.color.dark_card_background'))
+        .height(46)
+        .padding({ left: 24, right: 24 })
+        .borderRadius(23)
+        .shadow({ radius: 12, color: $r('app.color.shadow_color'), offsetY: 4 })
+        .margin({ bottom: 18 })
+        .onClick(() => {
+          this.newProject();
+        });
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor($r('app.color.page_background'));
+  }
+}

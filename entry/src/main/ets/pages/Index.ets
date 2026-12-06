@@ -6,6 +6,7 @@ import { getCategoryIcon, categoryLabel } from '../constants/CategoryConstants';
 import { AddRecordContent } from './AddRecordPage';
 import { StatsContent } from './StatsPage';
 import { SettingsContent } from './SettingsPage';
+import { CategoryAdminContent } from './CategoryAdminPage';
 import { SyncService } from '../common/SyncService';
 import { CategoryStore } from '../common/CategoryStore';
 
@@ -498,7 +499,13 @@ struct Index {
       }
       .tabBar('📊 统计')
 
-      // Tab 2: 设置
+      // Tab 2: 分类维护（项目 / 明细的增删改，在统计之后、设置之前）
+      TabContent() {
+        CategoryAdminContent()
+      }
+      .tabBar('🏷️ 分类')
+
+      // Tab 3: 设置
       TabContent() {
         SettingsContent()
       }
