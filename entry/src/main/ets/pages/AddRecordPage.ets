@@ -1,15 +1,13 @@
-import { promptAction } from '@kit.ArkUI';
-import { router } from '@kit.ArkUI';
+import { promptAction, router } from '@kit.ArkUI';
 import { InsertRecord, Record } from '../model/RecordModel';
 import { RecordDatabase } from '../database/RecordDatabase';
 import { DateUtil } from '../utils/DateUtil';
-import { getCategoriesByType, EXPENSE_CATEGORIES } from '../constants/CategoryConstants';
+import { getCategoriesByType, EXPENSE_CATEGORIES, CategoryItem } from '../constants/CategoryConstants';
 import { BudgetPreferences } from '../utils/BudgetPreferences';
 import { TabSwitcher } from '../components/TabSwitcher';
-import { AmountDisplay } from '../components/AmountDisplay';
-import { CategoryGrid } from '../components/CategoryGrid';
-import { CustomKeypad } from '../components/CustomKeypad';
 import { CategoryStore } from '../common/CategoryStore';
+import { SyncService, SyncResult } from '../common/SyncService';
+import { SyncConfig } from '../common/SyncConfig';
 
 /** 编辑模式路由参数 */
 class EditRecordParams {
@@ -18,22 +16,26 @@ class EditRecordParams {
 
 /**
  * 记账表单内容组件（支持新增/编辑双模式）
+ *
+ * 设计：金额用系统输入法输入，分类/明细用下拉框，底部固定取消 + 保存。
+ * 保存成功后静默触发一次同步（未配置同步时跳过，不打扰用户）。
  */
 @Component
 export struct AddRecordContent {
   @State currentType: 'expense' | 'income' = 'expense';
   @State amountStr: string = '';
-  @State amountExpression: string = '';
-  @State computedPreview: string = '';
   @State selectedCategory: string = EXPENSE_CATEGORIES[0].name;
+  @State categoryNames: string[] = [];
+  @State categoryOptions: SelectOption[] = [];
   /** 明细（可选），空串表示「无」 */
   @State selectedDetail: string = '';
   /** 明细节项（服务端下发，进页面 / 父页面重新显示时刷新） */
   @State detailOptions: string[] = [];
+  /** 下拉框显示项：第 0 项是「无」 */
+  @State detailSelectNames: string[] = ['无'];
+  @State detailSelectOptions: SelectOption[] = [{ value: '无' }];
   /** 父页面每次显示时递增，用来触发明细选项重新读取（同步后选项可能已经变了） */
   @Prop @Watch('onDetailVersionChange') detailVersion: number = 0;
-  /** 颜色版本：明细选项同步回来后递增，驱动胶囊重建（CategoryStore 不是响应式，靠它刷新底色） */
-  @State colorTick: number = 0;
   @State note: string = '';
   @State selectedDate: Date = new Date();
   @State displayDate: string = '今天';
@@ -42,20 +44,45 @@ export struct AddRecordContent {
   private db: RecordDatabase = RecordDatabase.getInstance();
   private budgetPrefs: BudgetPreferences = BudgetPreferences.getInstance();
   onSaved?: () => void;
+  onCancel?: () => void;
 
   aboutToAppear(): void {
     if (this.editRecord) {
       this.populateEditData();
     } else {
-      this.displayDate = '今天';
+      this.displayDate = DateUtil.formatDateTimeShort(new Date());
     }
+    this.rebuildCategoryNames();
     this.reloadDetailOptions();
   }
 
   /** 父页面 onPageShow 时触发：重读一次明细选项，避免同步后还用着旧列表 */
   onDetailVersionChange(): void {
     this.reloadDetailOptions();
-    this.colorTick++;
+  }
+
+  /** 分类下拉项：服务端下发的优先，编辑记录里已不在清单的补在最前面 */
+  private rebuildCategoryNames(): void {
+    const cats: CategoryItem[] = getCategoriesByType(this.currentType);
+    const names: string[] = [];
+    for (const cat of cats) {
+      names.push(cat.name);
+    }
+    if (this.selectedCategory.length > 0 && names.indexOf(this.selectedCategory) < 0) {
+      names.unshift(this.selectedCategory);
+    }
+    if (names.length === 0) {
+      names.push(this.currentType === 'expense' ? '🛒购物日用' : '🧧红包');
+    }
+    if (this.selectedCategory.length === 0) {
+      this.selectedCategory = names[0];
+    }
+    this.categoryNames = names;
+    const opts: SelectOption[] = [];
+    for (const n of names) {
+      opts.push({ value: n });
+    }
+    this.categoryOptions = opts;
   }
 
   /**
@@ -65,15 +92,22 @@ export struct AddRecordContent {
   private reloadDetailOptions(): void {
     const latest: string[] = CategoryStore.getInstance().getDetail();
     const cur: string = this.selectedDetail;
+    const merged: string[] = [];
     if (cur.length > 0 && latest.indexOf(cur) < 0) {
-      const merged: string[] = [cur];
-      for (const one of latest) {
-        merged.push(one);
-      }
-      this.detailOptions = merged;
-    } else {
-      this.detailOptions = latest;
+      merged.push(cur);
     }
+    for (const one of latest) {
+      merged.push(one);
+    }
+    this.detailOptions = merged;
+    const names: string[] = ['无'];
+    const opts: SelectOption[] = [{ value: '无' }];
+    for (const d of merged) {
+      names.push(d);
+      opts.push({ value: d });
+    }
+    this.detailSelectNames = names;
+    this.detailSelectOptions = opts;
   }
 
   /** 明细区块只在「支出」且已拿到选项时显示 —— 明细选项全是支出语义（房贷/电费/车险…） */
@@ -81,47 +115,83 @@ export struct AddRecordContent {
     return this.currentType === 'expense' && this.detailOptions.length > 0;
   }
 
+  private categorySelectedIndex(): number {
+    const i: number = this.categoryNames.indexOf(this.selectedCategory);
+    return i >= 0 ? i : 0;
+  }
+
+  private detailSelectedIndex(): number {
+    const key: string = this.selectedDetail.length === 0 ? '无' : this.selectedDetail;
+    const i: number = this.detailSelectNames.indexOf(key);
+    return i >= 0 ? i : 0;
+  }
+
   /** 编辑模式：用已有数据填充表单 */
   private populateEditData(): void {
     const rec: Record = this.editRecord!;
     this.currentType = rec.type;
     this.amountStr = rec.amount.toString();
-    this.amountExpression = rec.amount.toString();
     this.selectedCategory = rec.category;
     this.selectedDetail = rec.detail !== undefined && rec.detail !== null ? rec.detail : '';
     this.note = rec.note;
-    this.displayDate = DateUtil.formatMonthDay(new Date(rec.date));
     this.selectedDate = new Date(rec.date);
+    this.displayDate = DateUtil.formatDateTimeShort(this.selectedDate);
   }
 
   private resetForm(): void {
     this.amountStr = '';
-    this.amountExpression = '';
-    this.computedPreview = '';
     this.selectedCategory = getCategoriesByType(this.currentType)[0].name;
     this.selectedDetail = '';
     this.note = '';
-    this.displayDate = '今天';
     this.selectedDate = new Date();
+    this.displayDate = DateUtil.formatDateTimeShort(this.selectedDate);
+    this.rebuildCategoryNames();
   }
 
   private switchTab(type: 'expense' | 'income'): void {
     this.currentType = type;
-    this.selectedCategory = getCategoriesByType(type)[0].name;
+    this.selectedCategory = '';
+    this.rebuildCategoryNames();
     // 明细跟着类型走：支出页选的「装修」不能带到收入记录上
     this.selectedDetail = '';
   }
 
+  /** 先选日期，确定后接着选时间，合并成完整时间戳 */
   private showDatePicker(): void {
     this.getUIContext().showDatePickerDialog({
       start: new Date('2000-1-1'),
       end: new Date('2100-12-31'),
       selected: this.selectedDate,
       onDateAccept: (value: Date) => {
-        this.selectedDate = value;
-        this.displayDate = DateUtil.formatMonthDay(value);
+        this.getUIContext().showTimePickerDialog({
+          selected: value,
+          useMilitaryTime: true,
+          onAccept: (time: TimePickerResult) => {
+            value.setHours(time.hour);
+            value.setMinutes(time.minute);
+            this.selectedDate = value;
+            this.displayDate = DateUtil.formatDateTimeShort(value);
+          }
+        });
       }
     });
+  }
+
+  /** 保存后静默同步：本地已落库并标脏，即使此刻无网也会在下一轮轮询补推 */
+  private async autoSyncAfterSave(): Promise<void> {
+    try {
+      if (!SyncConfig.getInstance().isReady()) {
+        return;
+      }
+      const result: SyncResult = await SyncService.getInstance().quickSync();
+      if (result.ok) {
+        promptAction.showToast({ message: '已保存并同步到服务端', duration: 1500 });
+      } else {
+        promptAction.showToast({ message: '已保存，将自动重试同步', duration: 1500 });
+      }
+    } catch (e) {
+      // 同步失败不打扰用户，记账数据已在本地，等待下次自动同步
+    }
   }
 
   private async saveRecord(): Promise<void> {
@@ -175,9 +245,7 @@ export struct AddRecordContent {
   /** 实际执行保存（已通过校验与超支确认） */
   private async performSave(amount: number): Promise<void> {
     try {
-      const dateTime: string = DateUtil.formatDateTime(
-        this.displayDate === '今天' ? new Date() : this.selectedDate
-      );
+      const dateTime: string = DateUtil.formatDateTime(this.selectedDate);
       const timestamp: number = DateUtil.getTimestamp(dateTime);
       const newRec: InsertRecord = new InsertRecord();
       newRec.amount = amount;
@@ -194,8 +262,7 @@ export struct AddRecordContent {
           }
         }
       } else if (detailValue.length > 0 && this.detailOptions.indexOf(detailValue) < 0) {
-        // 选中值已不在最新选项里（服务端删掉了这个明细），按「无」处理，
-        // 判断依据是「值在不在选项清单里」而不是「选项是不是空」
+        // 选中值已不在最新选项里（服务端删掉了这个明细），按「无」处理
         detailValue = '';
       }
       newRec.detail = detailValue;
@@ -204,160 +271,197 @@ export struct AddRecordContent {
       newRec.timestamp = timestamp;
       if (this.editRecord) {
         await this.db.updateRecord(this.editRecord.id, newRec);
-        promptAction.showToast({ message: '修改成功', duration: 2000 });
       } else {
         await this.db.insertRecord(newRec);
-        promptAction.showToast({ message: '保存成功', duration: 2000 });
       }
       this.resetForm();
       this.onSaved?.();
+
+      // 保存成功后自动同步；未配置同步时给出普通保存提示
+      if (SyncConfig.getInstance().isReady()) {
+        this.autoSyncAfterSave();
+      } else {
+        promptAction.showToast({ message: '保存成功', duration: 1500 });
+      }
     } catch (err) {
       promptAction.showToast({ message: '保存失败', duration: 2000 });
       console.error(`保存记录失败: ${JSON.stringify(err)}`);
     }
   }
 
-  /**
-   * 明细的一个选项（胶囊）。空串代表「无」。
-   * 选中态沿用分类宫格的写法：底色 + 橙色描边 + 加粗（交互语义优先）。
-   * 未选中态用 NocoDB 里「新明细」选项配的底色，没配就退回页面灰。
-   */
-  @Builder
-  buildDetailChip(name: string) {
-    Text(name.length === 0 ? '无' : name)
-      .fontSize(13)
-      .fontColor(this.selectedDetail === name ?
-        $r('app.color.category_text_selected') :
-        $r('app.color.text_medium'))
-      .fontWeight(this.selectedDetail === name ? FontWeight.Medium : FontWeight.Normal)
-      .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-      .borderRadius(12)
-      .backgroundColor(this.selectedDetail === name ?
-        $r('app.color.category_bg_selected') :
-        (CategoryStore.getInstance().getDetailColor(name) ?? $r('app.color.page_background')))
-      .border({
-        width: this.selectedDetail === name ? 1.5 : 0,
-        color: $r('app.color.accent_orange')
-      })
-      .onClick(() => {
-        this.selectedDetail = name;
-      });
-  }
-
   build() {
     Column() {
+      TabSwitcher({
+        currentType: this.currentType,
+        onChange: (type: 'expense' | 'income') => this.switchTab(type),
+        incomeColor: CategoryStore.getInstance().getFlagColor('收入') ?? '',
+        expenseColor: CategoryStore.getInstance().getFlagColor('支出') ?? ''
+      });
+
       Scroll() {
         Column() {
-          // Tab 切换
-          TabSwitcher({
-            currentType: this.currentType,
-            onChange: (type: 'expense' | 'income') => this.switchTab(type),
-            incomeColor: CategoryStore.getInstance().getFlagColor('收入') ?? '',
-            expenseColor: CategoryStore.getInstance().getFlagColor('支出') ?? ''
-          });
-
-          // 金额展示
-          AmountDisplay({
-            expression: this.amountExpression,
-            preview: this.computedPreview
-          });
-
-          Divider().color($r('app.color.divider')).margin({ left: 16, right: 16 });
-
-          // 分类宫格
-          CategoryGrid({
-            categories: getCategoriesByType(this.currentType),
-            selectedCategory: $selectedCategory,
-            colorVersion: this.detailVersion
-          });
-
-          Divider().color($r('app.color.divider')).margin({ left: 16, right: 16 });
-
-          // 明细（可选）：只给支出用 —— 选项全是支出语义（房贷/电费/车险…），收入页不显示
-          if (this.currentType === 'expense' && this.detailOptions.length > 0) {
-            Column() {
-              Text('明细 (可选)')
-                .fontSize(13)
-                .fontColor($r('app.color.text_secondary'))
-                .width('100%')
-                .margin({ bottom: 8 });
-
-              Scroll() {
-                Row({ space: 8 }) {
-                  this.buildDetailChip('');
-                  ForEach(this.detailOptions, (opt: string, idx: number) => {
-                    this.buildDetailChip(opt);
-                  }, (opt: string, idx: number) => `${idx}_${opt}_${this.colorTick}`)
-                }
-                .padding({ right: 16 });
-              }
-              .scrollable(ScrollDirection.Horizontal)
-              .scrollBar(BarState.Off)
-              .edgeEffect(EdgeEffect.Spring)
+          // 金额：系统输入法
+          Column() {
+            Text('金额')
+              .fontSize(13)
+              .fontColor($r('app.color.text_secondary'))
               .width('100%');
+            Row() {
+              Text('¥')
+                .fontSize(30)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.currentType === 'income' ?
+                  $r('app.color.income_green') : $r('app.color.expense_red'));
+              TextInput({ text: this.amountStr, placeholder: '0.00' })
+                .type(InputType.NUMBER_DECIMAL)
+                .fontSize(36)
+                .fontWeight(FontWeight.Bold)
+                .fontColor($r('app.color.text_primary'))
+                .placeholderColor($r('app.color.text_secondary'))
+                .backgroundColor(Color.Transparent)
+                .border({ width: 0 })
+                .padding(0)
+                .layoutWeight(1)
+                .margin({ left: 8 })
+                .onChange((value: string) => { this.amountStr = value; });
             }
             .width('100%')
-            .padding({ left: 16, top: 12, bottom: 12 })
-            .backgroundColor($r('app.color.card_background'))
-            .alignItems(HorizontalAlign.Start);
+            .margin({ top: 8 })
+            .alignItems(VerticalAlign.Center);
+          }
+          .width('100%')
+          .padding({ left: 20, right: 20, top: 18, bottom: 18 })
+          .backgroundColor($r('app.color.card_background'));
 
-            Divider().color($r('app.color.divider')).margin({ left: 16, right: 16 });
+          Divider().color($r('app.color.divider')).height(8);
+
+          // 分类：下拉框
+          Row() {
+            Text('分类')
+              .fontSize(15)
+              .fontColor($r('app.color.text_medium'))
+              .width(72);
+            Select(this.categoryOptions)
+              .selected(this.categorySelectedIndex())
+              .fontColor($r('app.color.text_primary'))
+              .font({ size: 15 })
+              .backgroundColor($r('app.color.card_background'))
+              .layoutWeight(1)
+              .onSelect((index: number) => {
+                if (index >= 0 && index < this.categoryNames.length) {
+                  this.selectedCategory = this.categoryNames[index];
+                }
+              });
+          }
+          .width('100%')
+          .padding({ left: 20, right: 20, top: 14, bottom: 14 })
+          .backgroundColor($r('app.color.card_background'));
+
+          Divider().color($r('app.color.divider')).height(1);
+
+          // 明细：下拉框（只给支出用，选项全是支出语义）
+          if (this.isDetailVisible()) {
+            Row() {
+              Text('明细')
+                .fontSize(15)
+                .fontColor($r('app.color.text_medium'))
+                .width(72);
+              Select(this.detailSelectOptions)
+                .selected(this.detailSelectedIndex())
+                .fontColor($r('app.color.text_primary'))
+                .font({ size: 15 })
+                .backgroundColor($r('app.color.card_background'))
+                .layoutWeight(1)
+                .onSelect((index: number) => {
+                  if (index >= 0 && index < this.detailSelectNames.length) {
+                    this.selectedDetail = index === 0 ? '' : this.detailSelectNames[index];
+                  }
+                });
+            }
+            .width('100%')
+            .padding({ left: 20, right: 20, top: 14, bottom: 14 })
+            .backgroundColor($r('app.color.card_background'));
+
+            Divider().color($r('app.color.divider')).height(1);
           }
 
           // 备注
           Row() {
+            Text('备注')
+              .fontSize(15)
+              .fontColor($r('app.color.text_medium'))
+              .width(72);
             TextInput({ placeholder: '备注 (可选)', text: this.note })
               .fontSize(15)
               .layoutWeight(1)
               .maxLength(50)
               .backgroundColor(Color.Transparent)
-              .borderRadius(0)
-              .border({ width: 0, color: Color.Transparent })
+              .border({ width: 0 })
               .padding(0)
               .placeholderColor($r('app.color.text_secondary'))
               .onChange((value: string) => { this.note = value; });
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 14, bottom: 14 })
-          .backgroundColor($r('app.color.card_background'))
-          .alignItems(VerticalAlign.Center);
+          .padding({ left: 20, right: 20, top: 14, bottom: 14 })
+          .backgroundColor($r('app.color.card_background'));
 
-          Divider().color($r('app.color.divider')).margin({ left: 16, right: 16 });
+          Divider().color($r('app.color.divider')).height(1);
 
           // 日期
           Row() {
-            Text('日期').fontSize(15).fontColor($r('app.color.text_medium'));
+            Text('日期')
+              .fontSize(15)
+              .fontColor($r('app.color.text_medium'))
+              .width(72);
             Blank();
-            Text(this.displayDate).fontSize(15).fontColor($r('app.color.text_primary')).margin({ right: 8 });
-            Text('›').fontSize(18).fontColor($r('app.color.text_secondary'));
+            Text(this.displayDate)
+              .fontSize(15)
+              .fontColor($r('app.color.text_primary'));
+            Text('›')
+              .fontSize(18)
+              .fontColor($r('app.color.text_secondary'))
+              .margin({ left: 6 });
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+          .padding({ left: 20, right: 20, top: 14, bottom: 14 })
           .backgroundColor($r('app.color.card_background'))
-          .alignItems(VerticalAlign.Center)
           .onClick(() => { this.showDatePicker(); });
 
-          Blank().height(20);
+          Blank().height(24);
         }
         .width('100%');
       }
       .layoutWeight(1)
       .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring)
+      .edgeEffect(EdgeEffect.Spring);
 
-      // 自定义键盘
-      CustomKeypad({
-        expression: $amountExpression,
-        preview: $computedPreview,
-        onComplete: (value: number) => {
-          this.amountStr = value.toString();
-          this.saveRecord();
-        }
-      });
+      // 底部固定按钮
+      Row() {
+        Button('取消')
+          .fontSize(16)
+          .fontColor($r('app.color.text_medium'))
+          .backgroundColor($r('app.color.card_background'))
+          .layoutWeight(1)
+          .height(48)
+          .margin({ right: 10 })
+          .onClick(() => { if (this.onCancel) { this.onCancel(); } });
+
+        Button('保存')
+          .fontSize(16)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Color.White)
+          .backgroundColor($r('app.color.accent_orange'))
+          .layoutWeight(2)
+          .height(48)
+          .onClick(() => { this.saveRecord(); });
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 10, bottom: 20 })
+      .backgroundColor($r('app.color.page_background'));
     }
     .width('100%')
     .height('100%')
-    .backgroundColor($r('app.color.page_background'))
+    .backgroundColor($r('app.color.page_background'));
   }
 }
 
@@ -382,8 +486,7 @@ struct AddRecordPage {
 
   /**
    * 每次回到本页都重读一次明细选项。
-   * Index 每 30 秒轮询同步，服务端「新明细」随时可能增减，
-   * 只靠 aboutToAppear 读一次会一直用着旧列表。
+   * Index 每 30 秒轮询同步，服务端「新明细」随时可能增减。
    */
   onPageShow(): void {
     this.detailVersion++;
@@ -420,6 +523,7 @@ struct AddRecordPage {
       AddRecordContent({
         editRecord: this.editRecord,
         detailVersion: this.detailVersion,
+        onCancel: () => { router.back(); },
         onSaved: () => {
           if (this.isEdit) {
             router.replaceUrl({ url: 'pages/Index' });
@@ -431,6 +535,6 @@ struct AddRecordPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor($r('app.color.page_background'))
+    .backgroundColor($r('app.color.page_background'));
   }
 }

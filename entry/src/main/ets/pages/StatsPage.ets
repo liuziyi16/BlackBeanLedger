@@ -5,6 +5,15 @@ import { RecordDatabase } from '../database/RecordDatabase';
 import { DateUtil } from '../utils/DateUtil';
 import { getCategoriesByType, CategoryItem, categoryLabel } from '../constants/CategoryConstants';
 
+/** 统计维度 */
+type StatDimension = 'year' | 'month' | 'day';
+
+/** 维度切换项 */
+class DimOption {
+  key: StatDimension = 'month';
+  label: string = '';
+}
+
 /** 分类统计 */
 class CategoryStat {
   name: string = '';
@@ -23,22 +32,56 @@ const RING_COLORS: string[] = [
 
 /**
  * 统计页面内容组件（可在 Tab 中嵌入或独立使用）
+ *
+ * 支持年 / 月 / 日三级维度：先选维度，再选具体的年 / 年月 / 年月日。
+ * 所有统计基于本地库记录按日期前缀内存过滤，不额外查库。
  */
 @Component
 export struct StatsContent {
   @State totalExpense: number = 0;
   @State totalIncome: number = 0;
   @State categoryStats: CategoryStat[] = [];
-  @State monthTitle: string = '';
+  @State periodTitle: string = '';
   @State isLoading: boolean = true;
   /** Canvas 环形图空状态背景色（跟随深浅模式） */
   @State canvasRingBg: string = '#E0E0E0';
+  /** 统计维度 */
+  @State dimension: StatDimension = 'month';
+  /** 当前选中的日期键：year='YYYY' / month='YYYY-MM' / day='YYYY-MM-DD' */
+  @State selectedKey: string = '';
+  /** 年/月/日三级选择值（月、日为两位字符串） */
+  @State selectedYear: string = '';
+  @State selectedMonth: string = '';
+  @State selectedDay: string = '';
+  /** 各级下拉选项（倒序） */
+  @State yearKeys: string[] = [];
+  @State yearLabels: string[] = [];
+  @State monthKeys: string[] = [];
+  @State monthLabels: string[] = [];
+  @State dayKeys: string[] = [];
+  @State dayLabels: string[] = [];
+  /** Select 的 $$ 双向绑定状态：索引控制展开菜单高亮，value 控制按钮显示文字 */
+  @State yearSelectedIndex: number = 0;
+  @State monthSelectedIndex: number = 0;
+  @State daySelectedIndex: number = 0;
+  @State yearValue: string = '';
+  @State monthValue: string = '';
+  @State dayValue: string = '';
   private db: RecordDatabase = RecordDatabase.getInstance();
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private ringContext: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
+  private allRecords: Record[] = [];
+  private dimOptions: DimOption[] = [
+    { key: 'year', label: '按年' },
+    { key: 'month', label: '按月' },
+    { key: 'day', label: '按日' }
+  ];
+  /** 点击分类排行项下钻到明细：period=当前统计周期，category=分类名 */
+  onDrillDown: (period: string, category: string) => void = () => {};
 
   aboutToAppear(): void {
     this.updateCanvasColor();
+    this.initPeriods();
     this.loadStats();
   }
 
@@ -58,27 +101,196 @@ export struct StatsContent {
     }
   }
 
+  /** 从所有记录中提取完整日期 YYYY-MM-DD，并保证今天在列表里 */
+  private collectDates(): string[] {
+    const seen: Set<string> = new Set<string>();
+    for (const r of this.allRecords) {
+      const full: string = r.date.substring(0, 10);
+      if (full.length === 10) {
+        seen.add(full);
+      }
+    }
+    const now: Date = new Date();
+    const today: string = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    seen.add(today);
+    return Array.from(seen).sort().reverse();
+  }
+
+  /** 重建年/月/日三级下拉选项，并修正当前选中值 */
+  private rebuildPickers(): void {
+    const dates: string[] = this.collectDates();
+
+    // 年
+    const yearSet: Set<string> = new Set<string>();
+    for (const d of dates) {
+      yearSet.add(d.substring(0, 4));
+    }
+    this.yearKeys = Array.from(yearSet).sort().reverse();
+    if (this.yearKeys.indexOf(this.selectedYear) < 0) {
+      this.selectedYear = this.yearKeys.length > 0 ? this.yearKeys[0] : '';
+    }
+    this.yearLabels = this.yearKeys.map((y: string): string => `${y}年`);
+
+    // 月（属于当前年）
+    const monthSet: Set<string> = new Set<string>();
+    for (const d of dates) {
+      if (d.substring(0, 4) === this.selectedYear) {
+        monthSet.add(d.substring(5, 7));
+      }
+    }
+    this.monthKeys = Array.from(monthSet).sort().reverse();
+    if (this.monthKeys.indexOf(this.selectedMonth) < 0) {
+      this.selectedMonth = this.monthKeys.length > 0 ? this.monthKeys[0] : '01';
+    }
+    this.monthLabels = this.monthKeys.map((m: string): string => `${parseInt(m)}月`);
+
+    // 日（属于当前年月）
+    const daySet: Set<string> = new Set<string>();
+    const ym: string = `${this.selectedYear}-${this.selectedMonth}`;
+    for (const d of dates) {
+      if (d.substring(0, 7) === ym) {
+        daySet.add(d.substring(8, 10));
+      }
+    }
+    this.dayKeys = Array.from(daySet).sort().reverse();
+    if (this.dayKeys.indexOf(this.selectedDay) < 0) {
+      this.selectedDay = this.dayKeys.length > 0 ? this.dayKeys[0] : '01';
+    }
+    this.dayLabels = this.dayKeys.map((d: string): string => `${parseInt(d)}日`);
+
+    // 同步 Select 的按钮显示文字与展开高亮索引（$$ 双向绑定状态）
+    const yi: number = this.yearIndex();
+    this.yearSelectedIndex = yi;
+    this.yearValue = this.yearLabels.length > 0 ? this.yearLabels[yi] : '';
+    const mi: number = this.monthIndex();
+    this.monthSelectedIndex = mi;
+    this.monthValue = this.monthLabels.length > 0 ? this.monthLabels[mi] : '';
+    const di: number = this.dayIndex();
+    this.daySelectedIndex = di;
+    this.dayValue = this.dayLabels.length > 0 ? this.dayLabels[di] : '';
+  }
+
+  /** 根据年/月/日选择拼出统计周期前缀 */
+  private syncSelectedKey(): void {
+    if (this.dimension === 'year') {
+      this.selectedKey = this.selectedYear;
+    } else if (this.dimension === 'month') {
+      this.selectedKey = `${this.selectedYear}-${this.selectedMonth}`;
+    } else {
+      this.selectedKey = `${this.selectedYear}-${this.selectedMonth}-${this.selectedDay}`;
+    }
+  }
+
+  private keyLabel(key: string): string {
+    const parts: string[] = key.split('-');
+    if (parts.length === 1) {
+      return `${parts[0]}年`;
+    }
+    if (parts.length === 2) {
+      return `${parts[0]}年${parseInt(parts[1])}月`;
+    }
+    return `${parts[0]}年${parseInt(parts[1])}月${parseInt(parts[2])}日`;
+  }
+
+  /** 初始化/刷新周期选择器（保留调用点） */
+  private initPeriods(): void {
+    this.rebuildPickers();
+    this.syncSelectedKey();
+  }
+
+  /** 切换维度：下拉框数量随维度变化，并按新粒度清空更低层级的选择 */
+  private switchDimension(dim: StatDimension): void {
+    this.dimension = dim;
+    // 按年统计不再需要月/日；按月统计不再需要日。
+    // rebuildPickers 会为清空后的层级补上当前周期下的最新有效项。
+    if (dim === 'year') {
+      this.selectedMonth = '';
+      this.selectedDay = '';
+    } else if (dim === 'month') {
+      this.selectedDay = '';
+    }
+    this.rebuildPickers();
+    this.syncSelectedKey();
+    this.loadStats();
+  }
+
+  private yearIndex(): number {
+    const i: number = this.yearKeys.indexOf(this.selectedYear);
+    return i >= 0 ? i : 0;
+  }
+
+  private monthIndex(): number {
+    const i: number = this.monthKeys.indexOf(this.selectedMonth);
+    return i >= 0 ? i : 0;
+  }
+
+  private dayIndex(): number {
+    const i: number = this.dayKeys.indexOf(this.selectedDay);
+    return i >= 0 ? i : 0;
+  }
+
+  private onYearSelected(index: number): void {
+    if (index >= 0 && index < this.yearKeys.length) {
+      this.selectedYear = this.yearKeys[index];
+      // 改年份 → 月份、日期联动清空（rebuildPickers 会取新年份下的最新有效项）
+      this.selectedMonth = '';
+      this.selectedDay = '';
+      this.rebuildPickers();
+      this.syncSelectedKey();
+      this.loadStats();
+    }
+  }
+
+  private onMonthSelected(index: number): void {
+    if (index >= 0 && index < this.monthKeys.length) {
+      this.selectedMonth = this.monthKeys[index];
+      // 改月份 → 日期联动清空（rebuildPickers 会取新月份下的最新有效项）
+      this.selectedDay = '';
+      this.rebuildPickers();
+      this.syncSelectedKey();
+      this.loadStats();
+    }
+  }
+
+  private onDaySelected(index: number): void {
+    if (index >= 0 && index < this.dayKeys.length) {
+      this.selectedDay = this.dayKeys[index];
+      this.syncSelectedKey();
+      this.loadStats();
+    }
+  }
+
   /**
-   * 加载统计数据
+   * 加载统计数据：按选中周期前缀过滤本地记录
    */
   async loadStats(): Promise<void> {
     this.isLoading = true;
     try {
-      const currentYM = DateUtil.getCurrentYearMonth();
-      const year: number = currentYM.year;
-      const month: number = currentYM.month;
-      this.monthTitle = `${year}年${String(month).padStart(2, '0')}月`;
+      this.allRecords = await this.db.getAllRecords();
+      this.rebuildPickers();
+      this.syncSelectedKey();
+      const prefix: string = this.selectedKey;
+      const inPeriod: Record[] = prefix.length > 0
+        ? this.allRecords.filter((r: Record): boolean => r.date.startsWith(prefix))
+        : this.allRecords;
 
-      // 获取月度统计
-      const stats = await this.db.getMonthStats(year, month);
-      this.totalExpense = stats.totalExpense;
-      this.totalIncome = stats.totalIncome;
+      this.periodTitle = this.keyLabel(prefix);
 
-      // 获取本月支出记录，按分类统计
-      const expenseRecords: Record[] = await this.db.queryByTypeAndMonth('expense', year, month);
+      let income: number = 0;
+      let expense: number = 0;
+      const expenseRecords: Record[] = [];
+      for (const r of inPeriod) {
+        if (r.type === 'income') {
+          income += r.amount;
+        } else {
+          expense += r.amount;
+          expenseRecords.push(r);
+        }
+      }
+      this.totalExpense = expense;
+      this.totalIncome = income;
       this.categoryStats = this.buildCategoryStats(expenseRecords);
 
-      // 绘制环形图
       setTimeout(() => {
         this.drawRingChart();
       }, 100);
@@ -118,7 +330,6 @@ export struct StatsContent {
       colorIndex++;
     });
 
-    // 按金额降序排列
     stats.sort((a: CategoryStat, b: CategoryStat) => b.amount - a.amount);
     return stats;
   }
@@ -134,7 +345,6 @@ export struct StatsContent {
     const innerRadius: number = 85;
     const lineWidth: number = outerRadius - innerRadius;
 
-    // 如果没有支出数据，绘制灰色圆环
     if (this.categoryStats.length === 0) {
       ctx.clearRect(0, 0, 320, 320);
       ctx.beginPath();
@@ -149,13 +359,12 @@ export struct StatsContent {
     ctx.clearRect(0, 0, 320, 320);
     ctx.lineCap = 'round';
 
-    // 计算总金额用于比例
     let totalAll: number = 0;
     for (const stat of this.categoryStats) {
       totalAll += stat.amount;
     }
 
-    let startAngle: number = -Math.PI / 2; // 从顶部开始
+    let startAngle: number = -Math.PI / 2;
 
     for (let i: number = 0; i < this.categoryStats.length; i++) {
       const stat: CategoryStat = this.categoryStats[i];
@@ -173,10 +382,12 @@ export struct StatsContent {
 
   build() {
     Column() {
-      // 滚动内容
+      // 维度 + 周期选择器
+      this.buildPeriodSelector();
+
       Scroll() {
         Column() {
-          // 月度总览
+          // 周期总览
           this.buildMonthlyOverview();
 
           // 环形图
@@ -198,8 +409,77 @@ export struct StatsContent {
     .backgroundColor($r('app.color.page_background'))
   }
 
+  /** 维度切换 + 周期下拉 */
+  @Builder
+  buildPeriodSelector() {
+    Column() {
+      Row() {
+        ForEach(this.dimOptions, (item: DimOption) => {
+            Text(item.label)
+              .fontSize(14)
+              .fontWeight(this.dimension === item.key ? FontWeight.Bold : FontWeight.Normal)
+              .fontColor(this.dimension === item.key ? Color.White : $r('app.color.text_secondary'))
+              .backgroundColor(this.dimension === item.key ?
+                $r('app.color.accent_orange') : $r('app.color.card_background'))
+              .borderRadius(16)
+              .padding({ left: 16, right: 16, top: 7, bottom: 7 })
+              .margin({ right: 8 })
+              .onClick(() => { this.switchDimension(item.key); });
+          });
+      }
+      .width('100%')
+      .margin({ top: 12, bottom: 10 });
+
+      // 年 / 月 / 日 三个下拉框放同一行
+      // Select 按钮文字由 value() 决定，用 $$ 双向绑定，外部改状态即可反显
+      Row() {
+        if (this.yearKeys.length > 0) {
+          Select(this.yearLabels.map((label: string): SelectOption => ({ value: label })))
+            .selected($$this.yearSelectedIndex)
+            .value($$this.yearValue)
+            .font({ size: 14 })
+            .fontColor($r('app.color.text_primary'))
+            .backgroundColor($r('app.color.card_background'))
+            .layoutWeight(1)
+            .height(40)
+            .onSelect((index: number) => { this.onYearSelected(index); });
+        }
+
+        if (this.dimension !== 'year' && this.monthKeys.length > 0) {
+          Select(this.monthLabels.map((label: string): SelectOption => ({ value: label })))
+            .selected($$this.monthSelectedIndex)
+            .value($$this.monthValue)
+            .font({ size: 14 })
+            .fontColor($r('app.color.text_primary'))
+            .backgroundColor($r('app.color.card_background'))
+            .layoutWeight(1)
+            .height(40)
+            .margin({ left: 6 })
+            .onSelect((index: number) => { this.onMonthSelected(index); });
+        }
+
+        if (this.dimension === 'day' && this.dayKeys.length > 0) {
+          Select(this.dayLabels.map((label: string): SelectOption => ({ value: label })))
+            .selected($$this.daySelectedIndex)
+            .value($$this.dayValue)
+            .font({ size: 14 })
+            .fontColor($r('app.color.text_primary'))
+            .backgroundColor($r('app.color.card_background'))
+            .layoutWeight(1)
+            .height(40)
+            .margin({ left: 6 })
+            .onSelect((index: number) => { this.onDaySelected(index); });
+        }
+      }
+      .width('100%')
+      .margin({ top: 2 });
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16 })
+  }
+
   /**
-   * 月度总览卡片
+   * 周期总览卡片
    */
   @Builder
   buildMonthlyOverview() {
@@ -214,7 +494,6 @@ export struct StatsContent {
         });
 
       Row() {
-        // 总支出
         Column() {
           Text('总支出')
             .fontSize(12)
@@ -228,13 +507,8 @@ export struct StatsContent {
         .alignItems(HorizontalAlign.Center)
         .layoutWeight(1);
 
-        // 分隔线
-        Divider()
-          .vertical(true)
-          .height(40)
-          .color($r('app.color.divider_on_dark'));
+        Divider().vertical(true).height(40).color($r('app.color.divider_on_dark'));
 
-        // 总收入
         Column() {
           Text('总收入')
             .fontSize(12)
@@ -248,13 +522,8 @@ export struct StatsContent {
         .alignItems(HorizontalAlign.Center)
         .layoutWeight(1);
 
-        // 分隔线
-        Divider()
-          .vertical(true)
-          .height(40)
-          .color($r('app.color.divider_on_dark'));
+        Divider().vertical(true).height(40).color($r('app.color.divider_on_dark'));
 
-        // 结余
         Column() {
           Text('结余')
             .fontSize(12)
@@ -273,7 +542,7 @@ export struct StatsContent {
       .padding({ left: 12, right: 12 });
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 16, bottom: 4 });
+    .padding({ left: 16, right: 16, top: 8, bottom: 4 });
   }
 
   /**
@@ -282,19 +551,18 @@ export struct StatsContent {
   @Builder
   buildRingArea() {
     Column() {
-      Text(this.monthTitle + ' 支出分布')
+      Text(this.periodTitle + ' 支出分布')
         .fontSize(15)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.text_primary'))
         .margin({ top: 12, bottom: 8 });
 
       if (this.categoryStats.length === 0) {
-        // 空状态
         Column() {
           Text('📊')
             .fontSize(48)
             .margin({ bottom: 8 });
-          Text('本月暂无支出记录')
+          Text('该周期暂无支出记录')
             .fontSize(14)
             .fontColor($r('app.color.text_secondary'));
         }
@@ -310,7 +578,6 @@ export struct StatsContent {
             .height(320)
             .backgroundColor(Color.Transparent);
 
-          // 中心文字
           Column() {
             Text('总支出')
               .fontSize(12)
@@ -377,19 +644,16 @@ export struct StatsContent {
   @Builder
   buildRankItem(stat: CategoryStat, index: number) {
     Row() {
-      // 排名
       Text(`${index + 1}`)
         .fontSize(14)
         .fontWeight(FontWeight.Bold)
         .fontColor(index < 3 ? $r('app.color.accent_orange') : $r('app.color.text_secondary'))
         .width(24);
 
-      // 图标
       Text(stat.icon)
         .fontSize(20)
         .margin({ left: 8, right: 10 });
 
-      // 分类名 + 进度条
       Column() {
         Row() {
           Text(stat.name)
@@ -407,38 +671,41 @@ export struct StatsContent {
         .width('100%')
         .margin({ bottom: 4 });
 
-        // 进度条
-        Stack() {
-          // 背景条
-          Row()
-            .width('100%')
-            .height(6)
-            .borderRadius(3)
-            .backgroundColor($r('app.color.progress_track'));
-
-          // 进度条
+        Row() {
           Row()
             .width(`${Math.min(stat.percent, 100)}%`)
             .height(6)
             .borderRadius(3)
             .backgroundColor(stat.color);
         }
-        .width('100%');
+        .width('100%')
+        .height(6)
+        .borderRadius(3)
+        .backgroundColor($r('app.color.progress_track'));
 
         Text(stat.percent.toFixed(1) + '%')
           .fontSize(11)
           .fontColor($r('app.color.text_secondary'))
+          .width('100%')
+          .textAlign(TextAlign.Start)
           .margin({ top: 2 });
       }
       .layoutWeight(1);
+
+      Text('›')
+        .fontSize(22)
+        .fontColor($r('app.color.text_secondary'))
+        .margin({ left: 6 });
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 14, bottom: 14 });
+    .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+    .onClick(() => {
+      // 下钻：把当前统计周期与分类带到明细页
+      this.onDrillDown(this.selectedKey, stat.name);
+    });
   }
 
-  /**
-   * 格式化金额（千分位）
-   */
+  /** 格式化金额（千分位） */
   private formatAmount(amount: number): string {
     const absStr: string = Math.abs(amount).toFixed(2);
     const parts: string[] = absStr.split('.');
@@ -453,120 +720,6 @@ export struct StatsContent {
 @Entry
 @Component
 struct StatsPage {
-  @State totalExpense: number = 0;
-  @State totalIncome: number = 0;
-  @State categoryStats: CategoryStat[] = [];
-  @State monthTitle: string = '';
-  @State isLoading: boolean = true;
-  @State canvasRingBg: string = '#E0E0E0';
-  private db: RecordDatabase = RecordDatabase.getInstance();
-  private settings: RenderingContextSettings = new RenderingContextSettings(true);
-  private ringContext: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
-
-  aboutToAppear(): void {
-    this.updateCanvasColor();
-    this.loadStats();
-  }
-
-  onPageShow(): void {
-    this.updateCanvasColor();
-    this.loadStats();
-  }
-
-  private updateCanvasColor(): void {
-    try {
-      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      this.canvasRingBg = ctx.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ?
-        '#3A3A3C' : '#E0E0E0';
-    } catch (e) {
-      this.canvasRingBg = '#E0E0E0';
-    }
-  }
-
-  async loadStats(): Promise<void> {
-    this.isLoading = true;
-    try {
-      const currentYM = DateUtil.getCurrentYearMonth();
-      const year = currentYM.year;
-      const month = currentYM.month;
-      this.monthTitle = `${year}年${String(month).padStart(2, '0')}月`;
-      const stats = await this.db.getMonthStats(year, month);
-      this.totalExpense = stats.totalExpense;
-      this.totalIncome = stats.totalIncome;
-      const expenseRecords = await this.db.queryByTypeAndMonth('expense', year, month);
-      this.categoryStats = this.buildCategoryStats(expenseRecords);
-      setTimeout(() => { this.drawRingChart(); }, 100);
-    } catch (err) {
-      console.error(`统计页数据加载失败: ${JSON.stringify(err)}`);
-    } finally {
-      this.isLoading = false;
-    }
-  }
-
-  private buildCategoryStats(records: Record[]): CategoryStat[] {
-    const categoryMap = new Map<string, number>();
-    let totalAll = 0;
-    for (const record of records) {
-      categoryMap.set(record.category, (categoryMap.get(record.category) || 0) + record.amount);
-      totalAll += record.amount;
-    }
-    const stats: CategoryStat[] = [];
-    const expenseCategories = getCategoriesByType('expense');
-    let colorIndex = 0;
-    categoryMap.forEach((amount, category) => {
-      const catItem = expenseCategories.find(c => c.name === category);
-      const stat = new CategoryStat();
-      stat.name = category;
-      stat.icon = catItem ? catItem.icon : '📋';
-      stat.amount = amount;
-      stat.percent = totalAll > 0 ? (amount / totalAll) * 100 : 0;
-      stat.color = RING_COLORS[colorIndex % RING_COLORS.length];
-      stats.push(stat);
-      colorIndex++;
-    });
-    stats.sort((a, b) => b.amount - a.amount);
-    return stats;
-  }
-
-  private drawRingChart(): void {
-    const ctx = this.ringContext;
-    const centerX = 160, centerY = 160;
-    const outerRadius = 130, innerRadius = 85;
-    const lineWidth = outerRadius - innerRadius;
-    if (this.categoryStats.length === 0) {
-      ctx.clearRect(0, 0, 320, 320);
-      ctx.beginPath();
-      ctx.arc(centerX, centerY, (outerRadius + innerRadius) / 2, 0, 2 * Math.PI);
-      ctx.strokeStyle = this.canvasRingBg;
-      ctx.lineWidth = lineWidth;
-      ctx.lineCap = 'round';
-      ctx.stroke();
-      return;
-    }
-    ctx.clearRect(0, 0, 320, 320);
-    ctx.lineCap = 'round';
-    let totalAll = 0;
-    for (const stat of this.categoryStats) totalAll += stat.amount;
-    let startAngle = -Math.PI / 2;
-    for (let i = 0; i < this.categoryStats.length; i++) {
-      const stat = this.categoryStats[i];
-      const sweepAngle = totalAll > 0 ? (stat.amount / totalAll) * 2 * Math.PI : 0;
-      ctx.beginPath();
-      ctx.arc(centerX, centerY, (outerRadius + innerRadius) / 2, startAngle, startAngle + sweepAngle);
-      ctx.strokeStyle = stat.color;
-      ctx.lineWidth = lineWidth;
-      ctx.stroke();
-      startAngle += sweepAngle;
-    }
-  }
-
-  private formatAmount(amount: number): string {
-    const absStr = Math.abs(amount).toFixed(2);
-    const parts = absStr.split('.');
-    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-    return parts.join('.');
-  }
-
   build() {
     Column() {
       // 导航栏
@@ -579,7 +732,7 @@ struct StatsPage {
         .width(40).height(40)
         .onClick(() => { router.back(); });
 
-        Text('月度统计')
+        Text('统计')
           .fontSize(18)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
@@ -593,100 +746,8 @@ struct StatsPage {
       .padding({ left: 8, right: 8 })
       .backgroundColor($r('app.color.card_background'));
 
-      Scroll() {
-        Column() {
-          // 月度总览
-          Stack() {
-            Column().width('100%').height(100).borderRadius(16)
-              .linearGradient({ direction: GradientDirection.Bottom,
-                colors: [[$r('app.color.dark_card_gradient_start'), 0], [$r('app.color.dark_card_background'), 1]] });
-            Row() {
-              Column() {
-                Text('总支出').fontSize(12).fontColor($r('app.color.text_on_dark_secondary')).margin({ bottom: 4 });
-                Text('¥' + this.formatAmount(this.totalExpense)).fontSize(22).fontWeight(FontWeight.Bold)
-                  .fontColor($r('app.color.expense_red'));
-              }.alignItems(HorizontalAlign.Center).layoutWeight(1);
-              Divider().vertical(true).height(40).color($r('app.color.divider_on_dark'));
-              Column() {
-                Text('总收入').fontSize(12).fontColor($r('app.color.text_on_dark_secondary')).margin({ bottom: 4 });
-                Text('¥' + this.formatAmount(this.totalIncome)).fontSize(22).fontWeight(FontWeight.Bold)
-                  .fontColor($r('app.color.income_green'));
-              }.alignItems(HorizontalAlign.Center).layoutWeight(1);
-              Divider().vertical(true).height(40).color($r('app.color.divider_on_dark'));
-              Column() {
-                Text('结余').fontSize(12).fontColor($r('app.color.text_on_dark_secondary')).margin({ bottom: 4 });
-                Text('¥' + this.formatAmount(this.totalIncome - this.totalExpense)).fontSize(22)
-                  .fontWeight(FontWeight.Bold).fontColor($r('app.color.text_on_dark'));
-              }.alignItems(HorizontalAlign.Center).layoutWeight(1);
-            }.width('100%').height(100).padding({ left: 12, right: 12 });
-          }.width('100%').padding({ left: 16, right: 16, top: 16, bottom: 4 });
-
-          // 环形图
-          Column() {
-            Text(this.monthTitle + ' 支出分布').fontSize(15).fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.text_primary')).margin({ top: 12, bottom: 8 });
-            if (this.categoryStats.length === 0) {
-              Column() {
-                Text('📊').fontSize(48).margin({ bottom: 8 });
-                Text('本月暂无支出记录').fontSize(14).fontColor($r('app.color.text_secondary'));
-              }.width('100%').height(220).justifyContent(FlexAlign.Center)
-                .backgroundColor($r('app.color.card_background')).borderRadius(12);
-            } else {
-              Stack() {
-                Canvas(this.ringContext).width(320).height(320).backgroundColor(Color.Transparent);
-                Column() {
-                  Text('总支出').fontSize(12).fontColor($r('app.color.text_secondary'));
-                  Text('¥' + this.formatAmount(this.totalExpense)).fontSize(20).fontWeight(FontWeight.Bold)
-                    .fontColor($r('app.color.text_primary')).maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis });
-                }.width(140).position({ x: '50%', y: '50%' }).markAnchor({ x: '50%', y: '50%' });
-              }.width('100%').height(320)
-                .backgroundColor($r('app.color.card_background')).borderRadius(12);
-            }
-          }.width('100%').padding({ left: 16, right: 16, bottom: 12 });
-
-          // 分类排行
-          Column() {
-            Text('分类排行').fontSize(15).fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.text_primary')).margin({ top: 4, bottom: 8 }).padding({ left: 2 });
-            Column() {
-              ForEach(this.categoryStats, (stat: CategoryStat, index: number) => {
-                Row() {
-                  Text(`${index + 1}`).fontSize(14).fontWeight(FontWeight.Bold)
-                    .fontColor(index < 3 ? $r('app.color.accent_orange') : $r('app.color.text_secondary')).width(24);
-                  Text(stat.icon).fontSize(20).margin({ left: 8, right: 10 });
-                  Column() {
-                    Row() {
-                      Text(stat.name).fontSize(15).fontWeight(FontWeight.Medium)
-                        .fontColor($r('app.color.text_primary'));
-                      Blank();
-                      Text('¥' + stat.amount.toFixed(2)).fontSize(14).fontWeight(FontWeight.Medium)
-                        .fontColor($r('app.color.text_primary'));
-                    }.width('100%').margin({ bottom: 4 });
-                    Stack() {
-                      Row().width('100%').height(6).borderRadius(3)
-                        .backgroundColor($r('app.color.progress_track'));
-                      Row().width(`${Math.min(stat.percent, 100)}%`).height(6).borderRadius(3)
-                        .backgroundColor(stat.color);
-                    }.width('100%');
-                    Text(stat.percent.toFixed(1) + '%').fontSize(11)
-                      .fontColor($r('app.color.text_secondary')).margin({ top: 2 });
-                  }.layoutWeight(1);
-                }.width('100%').padding({ left: 16, right: 16, top: 14, bottom: 14 });
-              }, (stat: CategoryStat) => stat.name);
-              if (this.categoryStats.length === 0) {
-                Text('暂无数据').fontSize(14).fontColor($r('app.color.text_secondary'))
-                  .width('100%').padding({ top: 30, bottom: 30 }).textAlign(TextAlign.Center);
-              }
-            }.width('100%').backgroundColor($r('app.color.card_background')).borderRadius(12);
-          }.width('100%').padding({ left: 16, right: 16 });
-
-          Blank().height(32);
-        }.width('100%');
-      }
-      .layoutWeight(1)
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring);
+      StatsContent()
+        .layoutWeight(1)
     }
     .width('100%')
     .height('100%')

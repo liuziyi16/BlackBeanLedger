@@ -2,15 +2,15 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "星记账 · 简洁的个人记账应用"
+      "value": "module description"
     },
     {
       "name": "EntryAbility_desc",
-      "value": "星记账主界面"
+      "value": "description"
     },
     {
       "name": "EntryAbility_label",
-      "value": "星记账"
+      "value": "label"
     }
   ]
 }

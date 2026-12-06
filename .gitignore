@@ -10,3 +10,18 @@
 /.clang-tidy
 **/.test
 /.appanalyzer
+
+# 签名配置与证书（含私钥，禁止入库）
+/.sign
+*.p12
+*.p7b
+*.cer
+*.pem
+*.jks
+*.keystore
+signature/
+
+# 系统与日志
+.DS_Store
+Thumbs.db
+*.log

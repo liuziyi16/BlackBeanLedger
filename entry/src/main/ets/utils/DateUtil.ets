@@ -115,4 +115,17 @@ export class DateUtil {
     }
     return '';
   }
+
+  /**
+   * 记账页日期栏显示：今天显示「今天 HH:mm」，否则「M月D日 HH:mm」
+   */
+  static formatDateTimeShort(date: Date): string {
+    const hours: string = String(date.getHours()).padStart(2, '0');
+    const minutes: string = String(date.getMinutes()).padStart(2, '0');
+    const hm: string = `${hours}:${minutes}`;
+    if (DateUtil.isToday(DateUtil.formatDate(date))) {
+      return `今天 ${hm}`;
+    }
+    return `${DateUtil.formatMonthDay(date)} ${hm}`;
+  }
 }

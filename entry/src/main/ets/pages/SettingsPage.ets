@@ -18,11 +18,12 @@ function getModeLabel(mode: string): string {
 }
 
 /**
- * 设置页 —— 提供预算设置、数据导出、深色模式等配置入口
+ * 设置内容组件（嵌入底部 Tab 或独立使用）
+ *
+ * 提供预算设置、数据导出、深色模式、数据同步等配置入口。
  */
-@Entry
 @Component
-struct SettingsPage {
+export struct SettingsContent {
   @State colorModeLabel: string = '跟随系统';
   @State budgetLabel: string = '未设置';
   @State syncLabel: string = '未配置';
@@ -95,6 +96,92 @@ struct SettingsPage {
   }
 
   build() {
+    List() {
+      // 预算设置项
+      ListItem() {
+        Row() {
+          Text('每月预算')
+            .fontSize(16)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary'));
+          Blank();
+          Text(this.budgetLabel)
+            .fontSize(14)
+            .fontColor(this.budgetLabel === '未设置' ?
+              $r('app.color.text_secondary') : $r('app.color.accent_orange'))
+            .margin({ right: 4 });
+          Text('›').fontSize(18).fontColor($r('app.color.arrow_chevron'));
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 16, bottom: 16 });
+      }
+      .onClick(() => { router.pushUrl({ url: 'pages/BudgetSetPage' }); });
+
+      // 数据导出
+      ListItem() {
+        Row() {
+          Text('数据导出')
+            .fontSize(16)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary'));
+          Blank();
+          Text('CSV / 图表 ›').fontSize(14).fontColor($r('app.color.text_secondary')).margin({ right: 4 });
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 16, bottom: 16 });
+      }
+      .onClick(() => { this.showExportSheet(); });
+
+      // 数据同步设置项
+      ListItem() {
+        Row() {
+          Text('数据同步')
+            .fontSize(16)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary'));
+          Blank();
+          Text(this.syncLabel)
+            .fontSize(14)
+            .fontColor(this.syncLabel === '未配置' ?
+              $r('app.color.text_secondary') : $r('app.color.accent_orange'))
+            .margin({ right: 4 });
+          Text('›').fontSize(18).fontColor($r('app.color.arrow_chevron'));
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 16, bottom: 16 });
+      }
+      .onClick(() => { router.pushUrl({ url: 'pages/SyncSettingsPage' }); });
+
+      // 深色模式设置项
+      ListItem() {
+        Row() {
+          Text('深色模式')
+            .fontSize(16)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary'));
+          Blank();
+          Text(this.colorModeLabel).fontSize(14).fontColor($r('app.color.text_secondary')).margin({ right: 4 });
+          Text('›').fontSize(18).fontColor($r('app.color.arrow_chevron'));
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 16, bottom: 16 });
+      }
+      .onClick(() => { router.pushUrl({ url: 'pages/DarkModePage' }); });
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor($r('app.color.card_background'))
+    .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 16 });
+  }
+}
+
+/**
+ * 设置页面（独立路由入口，保留顶部导航栏 ← 返回按钮）
+ */
+@Entry
+@Component
+struct SettingsPage {
+  build() {
     Column() {
       // 导航栏
       Row() {
@@ -120,116 +207,8 @@ struct SettingsPage {
       .padding({ left: 8, right: 8 })
       .backgroundColor($r('app.color.card_background'));
 
-      // 设置项列表
-      List() {
-        // 预算设置项
-        ListItem() {
-          Row() {
-            Text('每月预算')
-              .fontSize(16)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.text_primary'));
-
-            Blank();
-
-            Text(this.budgetLabel)
-              .fontSize(14)
-              .fontColor(this.budgetLabel === '未设置' ?
-                $r('app.color.text_secondary') :
-                $r('app.color.accent_orange'))
-              .margin({ right: 4 });
-
-            Text('›')
-              .fontSize(18)
-              .fontColor($r('app.color.arrow_chevron'));
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 16, bottom: 16 });
-        }
-        .onClick(() => {
-          router.pushUrl({ url: 'pages/BudgetSetPage' });
-        });
-
-        // 数据导出
-        ListItem() {
-          Row() {
-            Text('数据导出')
-              .fontSize(16)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.text_primary'));
-
-            Blank();
-
-            Text('CSV / 图表 ›')
-              .fontSize(14)
-              .fontColor($r('app.color.text_secondary'))
-              .margin({ right: 4 });
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 16, bottom: 16 });
-        }
-        .onClick(() => {
-          this.showExportSheet();
-        });
-
-        // 数据同步设置项
-        ListItem() {
-          Row() {
-            Text('数据同步')
-              .fontSize(16)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.text_primary'));
-
-            Blank();
-
-            Text(this.syncLabel)
-              .fontSize(14)
-              .fontColor(this.syncLabel === '未配置' ?
-                $r('app.color.text_secondary') :
-                $r('app.color.accent_orange'))
-              .margin({ right: 4 });
-
-            Text('›')
-              .fontSize(18)
-              .fontColor($r('app.color.arrow_chevron'));
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 16, bottom: 16 });
-        }
-        .onClick(() => {
-          router.pushUrl({ url: 'pages/SyncSettingsPage' });
-        });
-
-        // 深色模式设置项
-        ListItem() {
-          Row() {
-            Text('深色模式')
-              .fontSize(16)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.text_primary'));
-
-            Blank();
-
-            Text(this.colorModeLabel)
-              .fontSize(14)
-              .fontColor($r('app.color.text_secondary'))
-              .margin({ right: 4 });
-
-            Text('›')
-              .fontSize(18)
-              .fontColor($r('app.color.arrow_chevron'));
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 16, bottom: 16 });
-        }
-        .onClick(() => {
-          router.pushUrl({ url: 'pages/DarkModePage' });
-        });
-      }
-      .width('100%')
-      .layoutWeight(1)
-      .backgroundColor($r('app.color.card_background'))
-      .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 16 });
+      SettingsContent()
+        .layoutWeight(1)
     }
     .width('100%')
     .height('100%')
