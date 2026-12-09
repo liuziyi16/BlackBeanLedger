@@ -594,21 +594,6 @@ struct Index {
           .width('100%')
           .height('100%')
 
-          // 悬浮圆形加号按钮（位于胶囊导航上方，参考蓝色圆钮）
-          Button() {
-            Text('+')
-              .fontSize(32)
-              .fontColor(Color.White)
-          }
-          .type(ButtonType.Circle)
-          .width(56)
-          .height(56)
-          .backgroundColor($r('app.color.accent_blue'))
-          .shadow({ radius: 14, color: '#80007AFF', offsetY: 5 })
-          .margin({ right: 20, bottom: 76 })
-          .onClick(() => {
-            this.addDialogController.open();
-          })
         }
         .width('100%')
         .height('100%')
@@ -666,47 +651,71 @@ struct Index {
    */
   @Builder
   buildFloatingNav() {
-    Row() {
-      ForEach([0, 1, 2, 3], (idx: number) => {
-        Column() {
-          Stack() {
-            // 沉浸光感：选中项背后常驻柔和橙色光晕，切换时平滑淡入淡出
-            Row()
-              .width(34)
-              .height(26)
-              .borderRadius(17)
-              .backgroundColor(idx === this.currentTabIndex ? '#26FF6F00' : Color.Transparent)
-              .animation({ duration: 260, curve: Curve.EaseOut })
-            // 沉浸光感：点击瞬间涟漪向外扩散并淡出
-            if (this.navRippleIdx === idx) {
+    Stack({ alignContent: Alignment.Center }) {
+      Row() {
+        ForEach([0, 1, 2, 3], (idx: number) => {
+          Column() {
+            Stack() {
+              // 沉浸光感：选中项背后常驻柔和橙色光晕，切换时平滑淡入淡出
               Row()
-                .width(26)
+                .width(34)
                 .height(26)
-                .borderRadius(13)
-                .backgroundColor('#59FF6F00')
-                .scale({ x: this.navRippleScale, y: this.navRippleScale })
-                .opacity(this.navRippleOpacity)
+                .borderRadius(17)
+                .backgroundColor(idx === this.currentTabIndex ? '#26FF6F00' : Color.Transparent)
+                .animation({ duration: 260, curve: Curve.EaseOut })
+              // 沉浸光感：点击瞬间涟漪向外扩散并淡出
+              if (this.navRippleIdx === idx) {
+                Row()
+                  .width(26)
+                  .height(26)
+                  .borderRadius(13)
+                  .backgroundColor('#59FF6F00')
+                  .scale({ x: this.navRippleScale, y: this.navRippleScale })
+                  .opacity(this.navRippleOpacity)
+              }
+              this.navIconView(idx)
             }
-            this.navIconView(idx)
+            .width(40)
+            .height(28)
+            .alignContent(Alignment.Center)
+            Text(this.navLabel(idx))
+              .fontSize(11)
+              .fontWeight(idx === this.currentTabIndex ? FontWeight.Bold : FontWeight.Normal)
+              .fontColor(idx === this.currentTabIndex ?
+                $r('app.color.accent_orange') : $r('app.color.text_light'))
+              .margin({ top: 2 });
           }
-          .width(40)
-          .height(28)
-          .alignContent(Alignment.Center)
-          Text(this.navLabel(idx))
-            .fontSize(11)
-            .fontWeight(idx === this.currentTabIndex ? FontWeight.Bold : FontWeight.Normal)
-            .fontColor(idx === this.currentTabIndex ?
-              $r('app.color.accent_orange') : $r('app.color.text_light'))
-            .margin({ top: 2 });
-        }
-        .width('25%')
-        .height('100%')
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
-        .onClick(() => {
-          this.onNavItemClick(idx);
+          .width('25%')
+          .height('100%')
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+          .onClick(() => {
+            this.onNavItemClick(idx);
+          })
         })
-      })
+      }
+      .width('100%')
+      .height('100%')
+      .justifyContent(FlexAlign.Center)
+
+      // 记账加号：融入导航条正中（统计与分类之间的空隙），仅明细页显示，
+      // 切到统计/分类/设置时自动消失。四个导航项仍均分，布局不跳动。
+      if (this.currentTabIndex === 0) {
+        Button() {
+          Text('+')
+            .fontSize(26)
+            .fontColor(Color.White)
+        }
+        .type(ButtonType.Circle)
+        .width(42)
+        .height(42)
+        .backgroundColor($r('app.color.accent_blue'))
+        .shadow({ radius: 10, color: '#80007AFF', offsetY: 3 })
+        .offset({ y: -4 })
+        .onClick(() => {
+          this.addDialogController.open();
+        })
+      }
     }
     .width('90%')
     .height(48)
@@ -714,7 +723,6 @@ struct Index {
     .borderRadius(24)
     .backgroundColor('#1C1C1E')
     .shadow({ radius: 16, color: '#801C1C1E', offsetY: 5 })
-    .justifyContent(FlexAlign.Center)
   }
 
   /**
@@ -1654,7 +1662,7 @@ struct Index {
         .fontColor($r('app.color.text_secondary'))
         .margin({ bottom: 4 });
       Text(this.searchText.trim().length > 0 ?
-        '换个关键词试试，支持金额、项目、明细、备注' : '点击右下角 + 按钮开始记账')
+        '换个关键词试试，支持金额、项目、明细、备注' : '点击底部导航 + 按钮开始记账')
         .fontSize(14)
         .fontColor($r('app.color.text_light'))
         .textAlign(TextAlign.Center);
