@@ -1053,25 +1053,25 @@ export struct CategoryAdminContent {
     .justifyContent(FlexAlign.Center);
   }
 
-  /** 排序按钮样式：浅色圆角底 + 简洁 chevron */
+  /** 排序按钮样式：浅色圆角底 + 简洁 chevron（34vp 大尺寸） */
   @Builder
   sortChevron(up: boolean, enabled: boolean) {
     Stack({ alignContent: Alignment.Center }) {
       Row()
-        .width(26)
-        .height(26)
-        .borderRadius(7)
+        .width(34)
+        .height(34)
+        .borderRadius(9)
         .backgroundColor(enabled ? $r('app.color.page_background') : Color.Transparent);
       Path()
-        .commands(up ? 'M 8 16 L 13 10 L 18 16' : 'M 8 10 L 13 16 L 18 10')
+        .commands(up ? 'M 10 21 L 17 12 L 24 21' : 'M 10 13 L 17 22 L 24 13')
         .stroke(enabled ? $r('app.color.accent_orange') : $r('app.color.text_light'))
-        .strokeWidth(2)
+        .strokeWidth(2.4)
         .strokeLineCap(LineCapStyle.Round)
         .strokeLineJoin(LineJoinStyle.Round)
         .fill(Color.Transparent);
     }
-    .width(26)
-    .height(26)
+    .width(34)
+    .height(34)
     .opacity(enabled ? 1 : 0.45)
   }
 
@@ -1103,11 +1103,11 @@ export struct CategoryAdminContent {
 
           // 上移 / 下移（第一行禁上移、末行禁下移，禁用态保留位置）
           Stack() { this.sortChevron(true, index > 0); }
-            .width(26).height(26)
+            .width(34).height(34)
             .margin({ right: 2 })
             .onClick(() => { if (index > 0) { this.moveDetail(p, d, -1); } });
           Stack() { this.sortChevron(false, index < p.details.length - 1); }
-            .width(26).height(26)
+            .width(34).height(34)
             .margin({ right: 2 })
             .onClick(() => { if (index < p.details.length - 1) { this.moveDetail(p, d, 1); } });
 
@@ -1119,7 +1119,7 @@ export struct CategoryAdminContent {
             .onClick(() => { this.askDeleteDetail(d); });
         }
         .width('100%')
-        .height(38)
+        .height(44)
         .alignItems(VerticalAlign.Center)
         .padding({ left: 4, right: 4 });
       }, (d: AdminDetail) => `${p.id}_${d.id}_${this.version}_${d.name}_${d.color}`);
@@ -1155,10 +1155,6 @@ export struct CategoryAdminContent {
             .fontColor($r('app.color.text_secondary'))
             .margin({ left: 8 });
           Blank();
-          Text(this.expandedId === p.id ? '▲' : '▼')
-            .fontSize(15)
-            .fontColor($r('app.color.text_secondary'))
-            .margin({ right: 4 });
         }
         .layoutWeight(1)
         .height(40)
@@ -1169,7 +1165,7 @@ export struct CategoryAdminContent {
 
         // 项目上移 / 下移排序（禁用态保留位置）
         Stack() { this.sortChevron(true, this.filteredProjects().findIndex((one: AdminProject): boolean => one.id === p.id) > 0); }
-          .width(26).height(30)
+          .width(34).height(34)
           .margin({ right: 2 })
           .onClick(() => {
             if (this.filteredProjects().findIndex((one: AdminProject): boolean => one.id === p.id) > 0) {
@@ -1177,7 +1173,7 @@ export struct CategoryAdminContent {
             }
           });
         Stack() { this.sortChevron(false, this.filteredProjects().findIndex((one: AdminProject): boolean => one.id === p.id) < this.filteredProjects().length - 1); }
-          .width(26).height(30)
+          .width(34).height(34)
           .margin({ right: 2 })
           .onClick(() => {
             if (this.filteredProjects().findIndex((one: AdminProject): boolean => one.id === p.id) < this.filteredProjects().length - 1) {
