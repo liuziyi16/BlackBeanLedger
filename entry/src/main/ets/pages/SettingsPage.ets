@@ -108,16 +108,16 @@ export struct SettingsContent {
   // ---------------- 线性图标 ----------------
 
   /**
-   * 顶部星光图标（四角星）：Path.commands 坐标即最终 vp，不随 width/scale 缩放，
-   * 因此直接用 48vp 画布坐标绘制大号星光，与 56vp 圆形底框协调醒目。
+   * 顶部星光图标（饱满四角星）：
+   * Path.commands 坐标在多轮调试中始终无法撑满容器（渲染偏小且偏左上），
+   * 改用 Unicode 实心四角星字符 + fontSize 直接控制大小，所见即所得、天然居中。
    */
   @Builder
   starIcon() {
-    Path()
-      .commands('M 24 3 L 28 20 L 45 24 L 28 28 L 24 45 L 20 28 L 3 24 L 20 20 Z')
-      .fill(this.iconColor)
-      .width(48)
-      .height(48)
+    Text('✦')
+      .fontSize(38)
+      .fontColor(this.iconColor)
+      .fontWeight(FontWeight.Bold)
   }
 
   /** 预算图标（钱包：圆角方框 + 横向开口） */
@@ -245,17 +245,13 @@ export struct SettingsContent {
     Column() {
       // 顶部深蓝卡片：星光图标 + 标题 + 副标题
       Column() {
-        Stack() {
+        Stack({ alignContent: Alignment.Center }) {
           Row()
             .width(56)
             .height(56)
             .borderRadius(28)
             .backgroundColor('#2E4A6B');
-          Stack() {
-            this.starIcon();
-          }
-          .width(52)
-          .height(52);
+          this.starIcon();
         }
         .width(56)
         .height(56)

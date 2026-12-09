@@ -218,8 +218,9 @@ struct AdminFormDialog {
           .fontSize(15)
           .fontColor($r('app.color.text_medium'))
           .backgroundColor($r('app.color.page_background'))
+          .width(104)
           .height(40)
-          .margin({ right: 10 })
+          .margin({ right: 12 })
           .onClick(() => {
             if (this.submitting) {
               return;
@@ -241,11 +242,13 @@ struct AdminFormDialog {
           } else {
             Text('保存')
               .fontSize(15)
+              .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.text_on_dark'));
           }
         }
           .fontColor($r('app.color.text_on_dark'))
           .backgroundColor($r('app.color.accent_orange'))
+          .width(104)
           .height(40)
           .onClick(() => {
             if (this.submitting) {
@@ -1050,44 +1053,26 @@ export struct CategoryAdminContent {
     .justifyContent(FlexAlign.Center);
   }
 
-  /** 上移图标（向上箭头） */
+  /** 排序按钮样式：浅色圆角底 + 简洁 chevron */
   @Builder
-  moveUpIconView() {
+  sortChevron(up: boolean, enabled: boolean) {
     Stack({ alignContent: Alignment.Center }) {
-      Path()
-        .commands('M 8 13 L 3 8 L 8 3')
-        .stroke($r('app.color.text_secondary'))
-        .strokeWidth(1.6)
-        .fill(Color.Transparent);
       Row()
-        .width(1.6)
-        .height(10)
-        .backgroundColor($r('app.color.text_secondary'))
-        .borderRadius(1)
-        .offset({ x: 3, y: 5 });
-    }
-    .width(16)
-    .height(16)
-  }
-
-  /** 下移图标（向下箭头） */
-  @Builder
-  moveDownIconView() {
-    Stack({ alignContent: Alignment.Center }) {
+        .width(26)
+        .height(26)
+        .borderRadius(7)
+        .backgroundColor(enabled ? $r('app.color.page_background') : Color.Transparent);
       Path()
-        .commands('M 8 3 L 13 8 L 8 13')
-        .stroke($r('app.color.text_secondary'))
-        .strokeWidth(1.6)
+        .commands(up ? 'M 8 16 L 13 10 L 18 16' : 'M 8 10 L 13 16 L 18 10')
+        .stroke(enabled ? $r('app.color.accent_orange') : $r('app.color.text_light'))
+        .strokeWidth(2)
+        .strokeLineCap(LineCapStyle.Round)
+        .strokeLineJoin(LineJoinStyle.Round)
         .fill(Color.Transparent);
-      Row()
-        .width(1.6)
-        .height(10)
-        .backgroundColor($r('app.color.text_secondary'))
-        .borderRadius(1)
-        .offset({ x: -3, y: -5 });
     }
-    .width(16)
-    .height(16)
+    .width(26)
+    .height(26)
+    .opacity(enabled ? 1 : 0.45)
   }
 
   /** 明细列表（一行一个，支持上移/下移排序） */
@@ -1116,21 +1101,15 @@ export struct CategoryAdminContent {
 
           Blank();
 
-          // 上移 / 下移（第一行不能上移，最后一行不能下移）
-          if (index > 0) {
-            Stack() { this.moveUpIconView(); }
-              .width(28).height(28)
-              .onClick(() => { this.moveDetail(p, d, -1); });
-          } else {
-            Blank().width(28).height(28);
-          }
-          if (index < p.details.length - 1) {
-            Stack() { this.moveDownIconView(); }
-              .width(28).height(28)
-              .onClick(() => { this.moveDetail(p, d, 1); });
-          } else {
-            Blank().width(28).height(28);
-          }
+          // 上移 / 下移（第一行禁上移、末行禁下移，禁用态保留位置）
+          Stack() { this.sortChevron(true, index > 0); }
+            .width(26).height(26)
+            .margin({ right: 2 })
+            .onClick(() => { if (index > 0) { this.moveDetail(p, d, -1); } });
+          Stack() { this.sortChevron(false, index < p.details.length - 1); }
+            .width(26).height(26)
+            .margin({ right: 2 })
+            .onClick(() => { if (index < p.details.length - 1) { this.moveDetail(p, d, 1); } });
 
           Stack() { this.editIconView(); }
             .width(28).height(28)
@@ -1188,22 +1167,23 @@ export struct CategoryAdminContent {
           this.expandedId = this.expandedId === p.id ? 0 : p.id;
         });
 
-        // 项目上移 / 下移排序
-        if (this.filteredProjects().findIndex((one: AdminProject): boolean => one.id === p.id) > 0) {
-          Stack() { this.moveUpIconView(); }
-            .width(28).height(30)
-            .onClick(() => { this.moveProject(p, -1); });
-        } else {
-          Blank().width(28).height(30);
-        }
-        if (this.filteredProjects().findIndex((one: AdminProject): boolean => one.id === p.id) <
-          this.filteredProjects().length - 1) {
-          Stack() { this.moveDownIconView(); }
-            .width(28).height(30)
-            .onClick(() => { this.moveProject(p, 1); });
-        } else {
-          Blank().width(28).height(30);
-        }
+        // 项目上移 / 下移排序（禁用态保留位置）
+        Stack() { this.sortChevron(true, this.filteredProjects().findIndex((one: AdminProject): boolean => one.id === p.id) > 0); }
+          .width(26).height(30)
+          .margin({ right: 2 })
+          .onClick(() => {
+            if (this.filteredProjects().findIndex((one: AdminProject): boolean => one.id === p.id) > 0) {
+              this.moveProject(p, -1);
+            }
+          });
+        Stack() { this.sortChevron(false, this.filteredProjects().findIndex((one: AdminProject): boolean => one.id === p.id) < this.filteredProjects().length - 1); }
+          .width(26).height(30)
+          .margin({ right: 2 })
+          .onClick(() => {
+            if (this.filteredProjects().findIndex((one: AdminProject): boolean => one.id === p.id) < this.filteredProjects().length - 1) {
+              this.moveProject(p, 1);
+            }
+          });
 
         Stack() { this.editIconView(); }
           .width(30).height(30)
