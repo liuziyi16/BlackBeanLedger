@@ -13,6 +13,7 @@ import { ServerSelector, ProbeResult } from '../common/ServerSelector';
 @Entry
 @Component
 struct SyncSettingsPage {
+  /** 渲染用的服务器列表：只随「增删 / 切换 / 局域网标记变化」整体替换 */
   @State servers: ServerEntry[] = [];
   @State probes: ProbeResult[] = [];
   @State activeIndex: number = 0;
@@ -21,7 +22,15 @@ struct SyncSettingsPage {
   @State dirtyCount: number = 0;
   @State busy: boolean = false;
   @State probing: boolean = false;
-  @State version: number = 0;
+
+  /**
+   * 编辑中的表单值（普通成员，非 @State）。
+   *
+   * 输入框 onChange 只写这里：一旦写 @State（或改 ForEach key），整列卡片就会重建，
+   * TextInput 随之失焦、输入法反复开关 —— 这就是「新增服务器后输入框卡死」的根因。
+   * servers 与 draft 的元素是同一批对象引用，所以结构刷新时读到的一定是用户刚敲的值。
+   */
+  private draft: ServerEntry[] = [];
 
   private config: SyncConfig = SyncConfig.getInstance();
   private syncService: SyncService = SyncService.getInstance();
@@ -29,23 +38,35 @@ struct SyncSettingsPage {
   private db: RecordDatabase = RecordDatabase.getInstance();
 
   aboutToAppear(): void {
-    this.loadAll();
+    // 首次显示由 onPageShow 负责加载，避免同一轮重复发起探活/查询
   }
 
   onPageShow(): void {
     this.loadAll();
   }
 
+  /** 离开页面时落盘，避免「改完地址直接返回」丢改动 */
+  onPageHide(): void {
+    this.saveConfig();
+  }
+
   private async loadAll(): Promise<void> {
     const ctx = getContext(this) as common.UIAbilityContext;
     await this.config.init(ctx);
     // 复制一份，避免直接改到 config 内部数组
-    this.servers = this.config.getServers().map((s: ServerEntry): ServerEntry => ({
-      url: s.url, key: s.key, alias: s.alias, isLan: s.isLan
+    const list: ServerEntry[] = this.config.getServers().map((s: ServerEntry): ServerEntry => ({
+      uid: s.uid, url: s.url, key: s.key, alias: s.alias, isLan: s.isLan
     }));
-    if (this.servers.length === 0) {
-      this.servers = [{ url: '', key: '', alias: '', isLan: false }];
+    if (list.length === 0) {
+      list.push({ uid: SyncConfig.newUid(), url: '', key: '', alias: '', isLan: false });
     }
+    // draft 与 servers 各存一份对象，输入只改 draft，完全不碰 @State 数据
+    this.draft = list.map((s: ServerEntry): ServerEntry => ({
+      uid: s.uid, url: s.url, key: s.key, alias: s.alias, isLan: s.isLan
+    }));
+    this.servers = list.map((s: ServerEntry): ServerEntry => ({
+      uid: s.uid, url: s.url, key: s.key, alias: s.alias, isLan: s.isLan
+    }));
     this.activeIndex = this.config.getActiveIndex();
     this.autoSync = this.config.isAutoSync();
     const lastAt: number = await this.config.getLastSyncAt();
@@ -64,11 +85,21 @@ struct SyncSettingsPage {
 
   private refreshProbes(): void {
     this.probes = this.selector.snapshot();
-    this.version++;
   }
 
+  /** 以 draft 为准保存（draft 才是用户最新输入） */
   private async saveConfig(): Promise<void> {
-    await this.config.saveServers(this.servers, this.autoSync);
+    const copy: ServerEntry[] = this.draft.map((s: ServerEntry): ServerEntry => ({
+      uid: s.uid, url: s.url, key: s.key, alias: s.alias, isLan: s.isLan
+    }));
+    await this.config.saveServers(copy, this.autoSync);
+  }
+
+  /** 把 draft 的结构变化同步到渲染列表（只用于增删/标记变化，不在输入过程中调用） */
+  private syncServersFromDraft(): void {
+    this.servers = this.draft.map((s: ServerEntry): ServerEntry => ({
+      uid: s.uid, url: s.url, key: s.key, alias: s.alias, isLan: s.isLan
+    }));
   }
 
   /** 探活所有服务器 */
@@ -76,46 +107,78 @@ struct SyncSettingsPage {
     if (this.probing || this.busy) {
       return;
     }
-    await this.saveConfig();
     this.probing = true;
-    await this.selector.probeAll();
-    this.refreshProbes();
-    this.probing = false;
+    try {
+      await this.saveConfig();
+      await this.selector.probeAll();
+      this.refreshProbes();
+    } catch (e) {
+      const err = e as Error;
+      promptAction.showToast({ message: `探活失败：${err.message}`, duration: 2000 });
+    } finally {
+      this.probing = false;
+    }
   }
 
   private async onSelectServer(index: number): Promise<void> {
-    this.config.setActiveIndex(index);
-    this.activeIndex = index;
-    await this.config.saveServers(this.servers, this.autoSync);
-    promptAction.showToast({ message: '已切换服务器', duration: 1500 });
-  }
-
-  private updateServer(index: number, field: string, value: string): void {
     if (index < 0 || index >= this.servers.length) {
       return;
     }
-    const copy: ServerEntry[] = this.servers.map((s: ServerEntry): ServerEntry => ({
-      url: s.url, key: s.key, alias: s.alias, isLan: s.isLan
-    }));
-    if (field === 'url') {
-      copy[index].url = value;
-      copy[index].isLan = SyncConfig.detectLan(value);
-    } else if (field === 'key') {
-      copy[index].key = value;
-    } else if (field === 'alias') {
-      copy[index].alias = value;
+    this.activeIndex = index;
+    await this.saveConfig();
+    this.config.setActiveIndex(index);
+    promptAction.showToast({ message: '已切换服务器', duration: 1500 });
+  }
+
+  /** 输入框回调：只写 draft，绝不触发渲染刷新（否则输入框失焦、键盘反复开关） */
+  private onFieldChange(index: number, field: string, value: string): void {
+    if (index < 0 || index >= this.draft.length) {
+      return;
     }
-    this.servers = copy;
-    this.version++;
+    if (field === 'url') {
+      this.draft[index].url = value;
+    } else if (field === 'key') {
+      this.draft[index].key = value;
+    } else if (field === 'alias') {
+      this.draft[index].alias = value;
+    }
+  }
+
+  /** 地址框失焦：重算局域网标记并落盘 */
+  private onUrlBlur(index: number): void {
+    if (index < 0 || index >= this.draft.length) {
+      return;
+    }
+    const lan: boolean = SyncConfig.detectLan(this.draft[index].url);
+    this.draft[index].isLan = lan;
+    this.saveConfig();
+    if (index < this.servers.length && this.servers[index].isLan !== lan) {
+      // 延后一拍刷新徽标：失焦和用户的下一次点击（删除/设为当前）常在同一帧，
+      // 立刻重建会把那一次点击吃掉，表现为「点了没反应」。
+      setTimeout(() => { this.syncServersFromDraft(); }, 120);
+    }
+  }
+
+  private textValue(index: number, field: string): string {
+    if (index < 0 || index >= this.draft.length) {
+      return '';
+    }
+    const s: ServerEntry = this.draft[index];
+    if (field === 'url') {
+      return s.url;
+    }
+    if (field === 'key') {
+      return s.key;
+    }
+    return s.alias;
   }
 
   private async onAddServer(): Promise<void> {
-    const copy: ServerEntry[] = this.servers.map((s: ServerEntry): ServerEntry => ({
-      url: s.url, key: s.key, alias: s.alias, isLan: s.isLan
-    }));
-    copy.push({ url: '', key: '', alias: '', isLan: false });
-    this.servers = copy;
-    this.version++;
+    const entry: ServerEntry = {
+      uid: SyncConfig.newUid(), url: '', key: '', alias: '', isLan: false
+    };
+    this.draft.push(entry);
+    this.syncServersFromDraft();
     await this.saveConfig();
   }
 
@@ -124,15 +187,21 @@ struct SyncSettingsPage {
       promptAction.showToast({ message: '至少保留一台服务器', duration: 1500 });
       return;
     }
-    const copy: ServerEntry[] = this.servers.filter((_s: ServerEntry, i: number): boolean => i !== index);
-    this.servers = copy;
-    if (this.activeIndex >= copy.length) {
-      this.activeIndex = 0;
+    if (index < 0 || index >= this.draft.length) {
+      return;
+    }
+    const uid: string = this.draft[index].uid;
+    this.draft = this.draft.filter((s: ServerEntry): boolean => s.uid !== uid);
+    this.servers = this.servers.filter((s: ServerEntry): boolean => s.uid !== uid);
+    if (this.activeIndex > index) {
+      this.activeIndex--;
+    } else if (this.activeIndex >= this.servers.length) {
+      this.activeIndex = Math.max(0, this.servers.length - 1);
     }
     this.config.setActiveIndex(this.activeIndex);
-    this.version++;
     await this.saveConfig();
     this.refreshProbes();
+    promptAction.showToast({ message: '已删除', duration: 1200 });
   }
 
   private probeLabel(index: number): string {
@@ -193,7 +262,7 @@ struct SyncSettingsPage {
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_primary'));
-        if (this.servers[index].isLan) {
+        if (index < this.servers.length && this.servers[index].isLan) {
           Text('局域网')
             .fontSize(10)
             .fontColor('#FFFFFF')
@@ -206,38 +275,44 @@ struct SyncSettingsPage {
         if (index === this.activeIndex) {
           Text('使用中')
             .fontSize(11)
-            .fontColor($r('app.color.accent_orange'));
+            .fontColor($r('app.color.accent_orange'))
+            .padding({ left: 8, right: 8, top: 6, bottom: 6 });
         } else {
           Text('设为当前')
             .fontSize(11)
             .fontColor($r('app.color.text_secondary'))
+            .padding({ left: 8, right: 8, top: 6, bottom: 6 })
             .onClick(() => { this.onSelectServer(index); });
         }
         Text('删除')
           .fontSize(11)
           .fontColor($r('app.color.expense_red'))
-          .margin({ left: 12 })
+          .padding({ left: 8, right: 4, top: 6, bottom: 6 })
+          .margin({ left: 4 })
           .onClick(() => { this.onRemoveServer(index); });
       }
       .width('100%');
 
-      TextInput({ text: this.servers[index].url, placeholder: 'https://192.168.1.10:3000 或域名' })
+      TextInput({ text: this.textValue(index, 'url'), placeholder: 'https://192.168.1.10:3000 或域名' })
         .type(InputType.Normal)
         .fontSize(14)
         .height(42)
-        .onChange((v: string) => { this.updateServer(index, 'url', v); });
+        .onChange((v: string) => { this.onFieldChange(index, 'url', v); })
+        .onBlur(() => { this.onUrlBlur(index); });
 
-      TextInput({ text: this.servers[index].key, placeholder: 'API Key' })
+      TextInput({ text: this.textValue(index, 'key'), placeholder: 'API Key' })
         .type(InputType.Password)
         .fontSize(14)
         .height(42)
-        .onChange((v: string) => { this.updateServer(index, 'key', v); });
+        .onChange((v: string) => { this.onFieldChange(index, 'key', v); })
+        .onBlur(() => { this.saveConfig(); });
 
-      TextInput({ text: this.servers[index].alias, placeholder: '备注名（可选，如「家里」）' })
+      TextInput({ text: this.textValue(index, 'alias'), placeholder: '备注名（可选，如「家里」）' })
         .type(InputType.Normal)
         .fontSize(14)
         .height(42)
-        .onChange((v: string) => { this.updateServer(index, 'alias', v); });
+        .onChange((v: string) => { this.onFieldChange(index, 'alias', v); })
+        .onBlur(() => { this.saveConfig(); });
 
       Row() {
         Text('探活：' + this.probeLabel(index))
@@ -248,8 +323,10 @@ struct SyncSettingsPage {
         Text('测试这台')
           .fontSize(12)
           .fontColor($r('app.color.accent_orange'))
+          .padding({ left: 8, right: 4, top: 6, bottom: 6 })
           .onClick(async () => {
             await this.saveConfig();
+            promptAction.showToast({ message: '测试中…', duration: 1000 });
             const r: ProbeResult | null = await this.selector.probeServer(index);
             if (r !== null) {
               promptAction.showToast({
@@ -279,6 +356,7 @@ struct SyncSettingsPage {
           .height(40)
           .textAlign(TextAlign.Center)
           .onClick(() => {
+            this.saveConfig();
             router.back();
           });
 
@@ -315,10 +393,10 @@ struct SyncSettingsPage {
           .backgroundColor($r('app.color.card_background'))
           .borderRadius(12);
 
-          // 服务器列表
+          // 服务器列表：key 只用稳定 uid，不能用 index/version（否则输入时整列重建 → 卡死）
           ForEach(this.servers, (s: ServerEntry, index: number) => {
             this.serverCard(index);
-          }, (s: ServerEntry, index: number) => `server_${index}_${this.version}`);
+          }, (s: ServerEntry) => s.uid);
 
           // 添加服务器
           Row() {

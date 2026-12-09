@@ -3,6 +3,14 @@ import { common } from '@kit.AbilityKit';
 
 /** 一台同步服务器配置 */
 export interface ServerEntry {
+  /**
+   * 稳定唯一标识。
+   *
+   * 列表用 ForEach 渲染，key 必须稳定：曾经用「index + version」当 key，
+   * 每次输入都 version++ 导致整列卡片销毁重建，输入框反复失焦（表现为卡死）。
+   * 增删服务器时 index 会整体位移，只有 uid 能保证组件与数据一一对应。
+   */
+  uid: string;
   url: string;
   key: string;
   alias: string;
@@ -52,6 +60,11 @@ export class SyncConfig {
     return this.loaded;
   }
 
+  /** 生成一台服务器的稳定标识 */
+  static newUid(): string {
+    return 's' + Date.now().toString(36) + Math.random().toString(36).substring(2, 8);
+  }
+
   async init(context: common.Context): Promise<void> {
     if (this.initTask !== null) {
       await this.initTask;
@@ -72,7 +85,9 @@ export class SyncConfig {
         this.servers = arr.map((o: Object): ServerEntry => {
           const rec: Record<string, Object> = o as Record<string, Object>;
           const url: string = (rec['url'] as string) ?? '';
+          const uid: string = (rec['uid'] as string) ?? '';
           return {
+            uid: uid.length > 0 ? uid : SyncConfig.newUid(),
             url: url,
             key: (rec['key'] as string) ?? '',
             alias: (rec['alias'] as string) ?? '',
@@ -87,7 +102,10 @@ export class SyncConfig {
       const oldUrl: string = (await this.store.get(SyncConfig.K_URL, '')) as string;
       const oldKey: string = (await this.store.get(SyncConfig.K_KEY, '')) as string;
       if (oldUrl.length > 0) {
-        this.servers = [{ url: oldUrl, key: oldKey, alias: '', isLan: SyncConfig.detectLan(oldUrl) }];
+        this.servers = [{
+          uid: SyncConfig.newUid(),
+          url: oldUrl, key: oldKey, alias: '', isLan: SyncConfig.detectLan(oldUrl)
+        }];
       }
     }
     this.loaded = true;
@@ -162,7 +180,10 @@ export class SyncConfig {
   /** 兼容旧接口：用单服务器覆盖整个列表（设置页旧保存路径） */
   async save(serverUrl: string, apiKey: string, autoSync: boolean): Promise<void> {
     const url: string = SyncConfig.normalizeUrl(serverUrl);
-    this.servers = [{ url: url, key: apiKey.trim(), alias: '', isLan: SyncConfig.detectLan(url) }];
+    this.servers = [{
+      uid: SyncConfig.newUid(),
+      url: url, key: apiKey.trim(), alias: '', isLan: SyncConfig.detectLan(url)
+    }];
     this.activeIndex = 0;
     this.cachedAuto = autoSync;
     if (!this.store) {
@@ -177,6 +198,7 @@ export class SyncConfig {
   /** 保存整个服务器列表 */
   async saveServers(servers: ServerEntry[], autoSync?: boolean): Promise<void> {
     this.servers = servers.map((s: ServerEntry): ServerEntry => ({
+      uid: s.uid !== undefined && s.uid.length > 0 ? s.uid : SyncConfig.newUid(),
       url: SyncConfig.normalizeUrl(s.url),
       key: s.key.trim(),
       alias: s.alias.trim(),
@@ -199,6 +221,7 @@ export class SyncConfig {
 
   addServer(server: ServerEntry): void {
     this.servers.push({
+      uid: SyncConfig.newUid(),
       url: SyncConfig.normalizeUrl(server.url),
       key: server.key.trim(),
       alias: server.alias.trim(),
