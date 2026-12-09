@@ -394,6 +394,141 @@ export struct CategoryAdminContent {
     return this.currentType === 'income' ? '收入' : '支出';
   }
 
+  /** 名字对齐（去 emoji 的别名），认不出就原样返回 */
+  private alignKey(name: string, order: string[]): string {
+    for (const o of order) {
+      if (o === name) {
+        return o;
+      }
+    }
+    for (const o of order) {
+      if (this.aliasOf(o) === this.aliasOf(name)) {
+        return o;
+      }
+    }
+    return name;
+  }
+
+  private aliasOf(name: string): string {
+    let out: string = '';
+    for (let i = 0; i < name.length; i++) {
+      const ch: string = name[i];
+      const code: number = ch.charCodeAt(0);
+      if (code > 0x2E80) {
+        out += ch;
+      }
+    }
+    return out;
+  }
+
+  /** 按名字顺序表重排字符串数组 */
+  private sortNames(names: string[], order: string[]): string[] {
+    if (order.length === 0) {
+      return names.slice();
+    }
+    const out: string[] = [];
+    for (const o of order) {
+      for (const n of names) {
+        if (this.alignKey(n, order) === o && out.indexOf(n) < 0) {
+          out.push(n);
+        }
+      }
+    }
+    for (const n of names) {
+      if (this.alignKey(n, order) === n && out.indexOf(n) < 0) {
+        out.push(n);
+      }
+    }
+    return out;
+  }
+
+  /** 按 CategoryStore 里保存的顺序重排本地项目树（含每个项目的明细） */
+  private applySavedOrder(): void {
+    const store: CategoryStore = CategoryStore.getInstance();
+    const pOrder: string[] = store.getProjectOrder();
+    if (pOrder.length > 0) {
+      const pNames: string[] = this.allProjects.map((p: AdminProject): string => p.name);
+      const sorted: string[] = this.sortNames(pNames, pOrder);
+      const arranged: AdminProject[] = [];
+      for (const n of sorted) {
+        for (const p of this.allProjects) {
+          if (p.name === n) {
+            arranged.push(p);
+            break;
+          }
+        }
+      }
+      this.allProjects = arranged;
+    }
+    for (const p of this.allProjects) {
+      const dOrder: string[] = store.getDetailOrder(p.name);
+      if (dOrder.length > 0) {
+        const dNames: string[] = p.details.map((d: AdminDetail): string => d.name);
+        const sortedD: string[] = this.sortNames(dNames, dOrder);
+        const arrangedD: AdminDetail[] = [];
+        for (const n of sortedD) {
+          for (const d of p.details) {
+            if (d.name === n) {
+              arrangedD.push(d);
+              break;
+            }
+          }
+        }
+        p.details = arrangedD;
+      }
+    }
+  }
+
+  /** 项目上移/下移：在当前支出/收入分组内交换位置并持久化顺序 */
+  private async moveProject(p: AdminProject, delta: number): Promise<void> {
+    if (this.busy) {
+      return;
+    }
+    const visible: AdminProject[] = this.filteredProjects();
+    const idx: number = visible.findIndex((one: AdminProject): boolean => one.id === p.id);
+    const target: number = idx + delta;
+    if (idx < 0 || target < 0 || target >= visible.length) {
+      return;
+    }
+    const arr: AdminProject[] = visible.slice();
+    const tmp: AdminProject = arr[idx];
+    arr[idx] = arr[target];
+    arr[target] = tmp;
+    // 全局顺序 = 当前可见的新顺序 + 另一类项目保持原相对位置
+    const want: string = this.flagWord();
+    const others: string[] = [];
+    for (const one of this.allProjects) {
+      if (one.flag !== want) {
+        others.push(one.name);
+      }
+    }
+    const visibleNames: string[] = arr.map((one: AdminProject): string => one.name);
+    const globalOrder: string[] = want === '支出' ? visibleNames.concat(others) : others.concat(visibleNames);
+    await CategoryStore.getInstance().setProjectOrder(globalOrder);
+    this.applySavedOrder();
+    this.version++;
+  }
+
+  /** 明细上移/下移：在项目内交换位置并持久化该项目下的明细顺序 */
+  private async moveDetail(p: AdminProject, d: AdminDetail, delta: number): Promise<void> {
+    if (this.busy) {
+      return;
+    }
+    const idx: number = p.details.findIndex((one: AdminDetail): boolean => one.id === d.id);
+    const target: number = idx + delta;
+    if (idx < 0 || target < 0 || target >= p.details.length) {
+      return;
+    }
+    const arr: AdminDetail[] = p.details.slice();
+    const tmp: AdminDetail = arr[idx];
+    arr[idx] = arr[target];
+    arr[target] = tmp;
+    const names: string[] = arr.map((one: AdminDetail): string => one.name);
+    await CategoryStore.getInstance().setDetailOrder(p.name, names);
+    this.applySavedOrder();
+    this.version++;
+  }
+
   private filteredProjects(): AdminProject[] {
     const want: string = this.flagWord();
     const out: AdminProject[] = [];
@@ -449,6 +584,8 @@ export struct CategoryAdminContent {
         this.errorMsg = res.error.length > 0 ? res.error : '加载分类失败';
       } else {
         this.allProjects = res.projects;
+        // 应用本地手动排序（服务端顺序作为新项的默认顺序）
+        this.applySavedOrder();
         this.version++;
         if (this.expandedId > 0 && !this.existsProjectId(this.expandedId)) {
           this.expandedId = 0;
@@ -913,37 +1050,107 @@ export struct CategoryAdminContent {
     .justifyContent(FlexAlign.Center);
   }
 
+  /** 上移图标（向上箭头） */
+  @Builder
+  moveUpIconView() {
+    Stack({ alignContent: Alignment.Center }) {
+      Path()
+        .commands('M 8 13 L 3 8 L 8 3')
+        .stroke($r('app.color.text_secondary'))
+        .strokeWidth(1.6)
+        .fill(Color.Transparent);
+      Row()
+        .width(1.6)
+        .height(10)
+        .backgroundColor($r('app.color.text_secondary'))
+        .borderRadius(1)
+        .offset({ x: 3, y: 5 });
+    }
+    .width(16)
+    .height(16)
+  }
+
+  /** 下移图标（向下箭头） */
+  @Builder
+  moveDownIconView() {
+    Stack({ alignContent: Alignment.Center }) {
+      Path()
+        .commands('M 8 3 L 13 8 L 8 13')
+        .stroke($r('app.color.text_secondary'))
+        .strokeWidth(1.6)
+        .fill(Color.Transparent);
+      Row()
+        .width(1.6)
+        .height(10)
+        .backgroundColor($r('app.color.text_secondary'))
+        .borderRadius(1)
+        .offset({ x: -3, y: -5 });
+    }
+    .width(16)
+    .height(16)
+  }
+
+  /** 明细列表（一行一个，支持上移/下移排序） */
   @Builder
   buildDetailChips(p: AdminProject) {
-    Flex({ wrap: FlexWrap.Wrap }) {
+    Column() {
       if (p.details.length === 0) {
         Text('暂无明细')
           .fontSize(12)
           .fontColor($r('app.color.text_light'))
-          .padding({ top: 6, bottom: 6, right: 8 })
-          .margin({ bottom: 6 });
+          .padding({ top: 8, bottom: 8 });
       }
-      ForEach(p.details, (d: AdminDetail) => {
-        Text(d.name)
-          .fontSize(12)
-          .fontColor(this.textOn(d.color.length > 0 ? d.color : p.color))
-          .padding({ left: 12, right: 12, top: 7, bottom: 7 })
-          .borderRadius(14)
-          .backgroundColor(this.bgOf(d.color.length > 0 ? d.color : p.color,
-            $r('app.color.page_background')))
-          .margin({ right: 8, bottom: 6 })
-          .onClick(() => {
-            this.editDetail(d, p);
-          });
+      ForEach(p.details, (d: AdminDetail, index: number) => {
+        Row() {
+          // 明细名（带颜色 chip），点击编辑
+          Text(d.name)
+            .fontSize(13)
+            .fontColor(this.textOn(d.color.length > 0 ? d.color : p.color))
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .borderRadius(8)
+            .backgroundColor(this.bgOf(d.color.length > 0 ? d.color : p.color,
+              $r('app.color.page_background')))
+            .onClick(() => {
+              this.editDetail(d, p);
+            });
+
+          Blank();
+
+          // 上移 / 下移（第一行不能上移，最后一行不能下移）
+          if (index > 0) {
+            Stack() { this.moveUpIconView(); }
+              .width(28).height(28)
+              .onClick(() => { this.moveDetail(p, d, -1); });
+          } else {
+            Blank().width(28).height(28);
+          }
+          if (index < p.details.length - 1) {
+            Stack() { this.moveDownIconView(); }
+              .width(28).height(28)
+              .onClick(() => { this.moveDetail(p, d, 1); });
+          } else {
+            Blank().width(28).height(28);
+          }
+
+          Stack() { this.editIconView(); }
+            .width(28).height(28)
+            .onClick(() => { this.editDetail(d, p); });
+          Stack() { this.deleteIconView(); }
+            .width(28).height(28)
+            .onClick(() => { this.askDeleteDetail(d); });
+        }
+        .width('100%')
+        .height(38)
+        .alignItems(VerticalAlign.Center)
+        .padding({ left: 4, right: 4 });
       }, (d: AdminDetail) => `${p.id}_${d.id}_${this.version}_${d.name}_${d.color}`);
 
+      // 添加明细
       Text('＋ 添加明细')
         .fontSize(12)
         .fontColor($r('app.color.accent_orange'))
-        .padding({ left: 12, right: 12, top: 7, bottom: 7 })
-        .borderRadius(14)
-        .border({ width: 1, color: $r('app.color.accent_orange'), style: BorderStyle.Dashed })
-        .margin({ right: 8, bottom: 6 })
+        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .margin({ top: 6 })
         .onClick(() => {
           this.newDetailOf(p.name);
         });
@@ -980,6 +1187,23 @@ export struct CategoryAdminContent {
         .onClick(() => {
           this.expandedId = this.expandedId === p.id ? 0 : p.id;
         });
+
+        // 项目上移 / 下移排序
+        if (this.filteredProjects().findIndex((one: AdminProject): boolean => one.id === p.id) > 0) {
+          Stack() { this.moveUpIconView(); }
+            .width(28).height(30)
+            .onClick(() => { this.moveProject(p, -1); });
+        } else {
+          Blank().width(28).height(30);
+        }
+        if (this.filteredProjects().findIndex((one: AdminProject): boolean => one.id === p.id) <
+          this.filteredProjects().length - 1) {
+          Stack() { this.moveDownIconView(); }
+            .width(28).height(30)
+            .onClick(() => { this.moveProject(p, 1); });
+        } else {
+          Blank().width(28).height(30);
+        }
 
         Stack() { this.editIconView(); }
           .width(30).height(30)
@@ -1053,7 +1277,8 @@ export struct CategoryAdminContent {
                   `${p.id}_${this.version}_${this.expandedId === p.id ? 'open' : 'close'}_${p.flag}_${p.name}_${p.details.length}_${p.color}`);
             }
             .width('100%')
-            .padding({ bottom: 12 });
+            // 底部留白，避免悬浮导航条（约 62vp）遮盖最后一个项目
+            .padding({ bottom: 88 });
           }
           .layoutWeight(1)
           .width('100%')

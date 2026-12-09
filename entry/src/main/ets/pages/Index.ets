@@ -632,9 +632,11 @@ struct Index {
       // 手指左右滑动页签时同步当前索引，保证悬浮导航高亮跟随
       .onChange((index: number) => {
         this.currentTabIndex = index;
-        // 切回明细页时重播统计卡片数字滚动
+        // 切回明细页时重播数字滚动，并重建筛选下拉以同步分类页刚改过的排序
         if (index === 0) {
           this.animateCardNumbers();
+          this.rebuildProjectOptions();
+          this.rebuildDetailOptions();
         }
       })
 
@@ -651,70 +653,20 @@ struct Index {
    */
   @Builder
   buildFloatingNav() {
-    Stack({ alignContent: Alignment.Center }) {
-      Row() {
-        ForEach([0, 1, 2, 3], (idx: number) => {
-          Column() {
-            Stack() {
-              // 沉浸光感：选中项背后常驻柔和橙色光晕，切换时平滑淡入淡出
-              Row()
-                .width(34)
-                .height(26)
-                .borderRadius(17)
-                .backgroundColor(idx === this.currentTabIndex ? '#26FF6F00' : Color.Transparent)
-                .animation({ duration: 260, curve: Curve.EaseOut })
-              // 沉浸光感：点击瞬间涟漪向外扩散并淡出
-              if (this.navRippleIdx === idx) {
-                Row()
-                  .width(26)
-                  .height(26)
-                  .borderRadius(13)
-                  .backgroundColor('#59FF6F00')
-                  .scale({ x: this.navRippleScale, y: this.navRippleScale })
-                  .opacity(this.navRippleOpacity)
-              }
-              this.navIconView(idx)
-            }
-            .width(40)
-            .height(28)
-            .alignContent(Alignment.Center)
-            Text(this.navLabel(idx))
-              .fontSize(11)
-              .fontWeight(idx === this.currentTabIndex ? FontWeight.Bold : FontWeight.Normal)
-              .fontColor(idx === this.currentTabIndex ?
-                $r('app.color.accent_orange') : $r('app.color.text_light'))
-              .margin({ top: 2 });
-          }
-          .width('25%')
-          .height('100%')
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
-          .onClick(() => {
-            this.onNavItemClick(idx);
-          })
-        })
-      }
-      .width('100%')
-      .height('100%')
-      .justifyContent(FlexAlign.Center)
-
-      // 记账加号：融入导航条正中（统计与分类之间的空隙），仅明细页显示，
-      // 切到统计/分类/设置时自动消失。四个导航项仍均分，布局不跳动。
+    Row() {
+      // 明细页：5 项均分（明细 / 统计 / 加号 / 分类 / 设置），加号在正中间
       if (this.currentTabIndex === 0) {
-        Button() {
-          Text('+')
-            .fontSize(26)
-            .fontColor(Color.White)
-        }
-        .type(ButtonType.Circle)
-        .width(42)
-        .height(42)
-        .backgroundColor($r('app.color.accent_blue'))
-        .shadow({ radius: 10, color: '#80007AFF', offsetY: 3 })
-        .offset({ y: -4 })
-        .onClick(() => {
-          this.addDialogController.open();
-        })
+        this.navItemBuilder(0)
+        this.navItemBuilder(1)
+        this.navPlusItem()
+        this.navItemBuilder(2)
+        this.navItemBuilder(3)
+      } else {
+        // 其他页：加号消失，4 项均分
+        this.navItemBuilder(0)
+        this.navItemBuilder(1)
+        this.navItemBuilder(2)
+        this.navItemBuilder(3)
       }
     }
     .width('90%')
@@ -723,6 +675,70 @@ struct Index {
     .borderRadius(24)
     .backgroundColor('#1C1C1E')
     .shadow({ radius: 16, color: '#801C1C1E', offsetY: 5 })
+  }
+
+  /** 单个导航项：图标 + 沉浸光晕 + 文字，含点击切页 */
+  @Builder
+  navItemBuilder(idx: number) {
+    Column() {
+      Stack() {
+        Row()
+          .width(34)
+          .height(26)
+          .borderRadius(17)
+          .backgroundColor(idx === this.currentTabIndex ? '#26FF6F00' : Color.Transparent)
+          .animation({ duration: 260, curve: Curve.EaseOut })
+        if (this.navRippleIdx === idx) {
+          Row()
+            .width(26)
+            .height(26)
+            .borderRadius(13)
+            .backgroundColor('#59FF6F00')
+            .scale({ x: this.navRippleScale, y: this.navRippleScale })
+            .opacity(this.navRippleOpacity)
+        }
+        this.navIconView(idx)
+      }
+      .width(40)
+      .height(28)
+      .alignContent(Alignment.Center)
+      Text(this.navLabel(idx))
+        .fontSize(11)
+        .fontWeight(idx === this.currentTabIndex ? FontWeight.Bold : FontWeight.Normal)
+        .fontColor(idx === this.currentTabIndex ?
+          $r('app.color.accent_orange') : $r('app.color.text_light'))
+        .margin({ top: 2 });
+    }
+    .layoutWeight(1)
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+    .onClick(() => {
+      this.onNavItemClick(idx);
+    })
+  }
+
+  /** 明细页专属：居中的记账加号，与其余四项等宽均分 */
+  @Builder
+  navPlusItem() {
+    Column() {
+      Button() {
+        Text('+')
+          .fontSize(26)
+          .fontColor(Color.White)
+      }
+      .type(ButtonType.Circle)
+      .width(42)
+      .height(42)
+      .backgroundColor($r('app.color.accent_blue'))
+      .shadow({ radius: 10, color: '#80007AFF', offsetY: 3 })
+      .onClick(() => {
+        this.addDialogController.open();
+      })
+    }
+    .layoutWeight(1)
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
   }
 
   /**

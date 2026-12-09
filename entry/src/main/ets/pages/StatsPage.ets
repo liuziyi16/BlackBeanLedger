@@ -439,7 +439,8 @@ export struct StatsContent {
           // 分类排行榜
           this.buildCategoryRanking();
 
-          Blank().height(32);
+          // 底部留白，避免悬浮导航条（约 62vp）遮盖分类排行榜末项
+          Blank().height(88);
         }
         .width('100%');
       }
