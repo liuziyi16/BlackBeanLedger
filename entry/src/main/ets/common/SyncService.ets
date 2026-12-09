@@ -162,8 +162,19 @@ export class SyncService {
       }
 
       const ok: boolean = problems.length === 0;
+      // 把具体失败原因拼进 message，手动同步页 toast/状态栏直接可见
+      const reasons: string[] = [];
+      for (const p of problems) {
+        const short: string = p.length > 60 ? p.substring(0, 60) + '…' : p;
+        if (reasons.indexOf(short) < 0) {
+          reasons.push(short);
+        }
+      }
+      const reasonText: string = reasons.length > 0
+        ? '：' + reasons.slice(0, 3).join('；') + (reasons.length > 3 ? ` 等${reasons.length}条` : '')
+        : '';
       const msg: string = `推送 ${pushed} 条，拉取 ${pulled} 条` +
-        (problems.length > 0 ? `，${problems.length} 条待重试` : '');
+        (problems.length > 0 ? `，${problems.length} 条失败${reasonText}` : '');
       await this.config.recordSync(ok, msg);
       return { ok: ok, pushed: pushed, pulled: pulled, skipped: skipped, message: msg };
     } catch (e) {

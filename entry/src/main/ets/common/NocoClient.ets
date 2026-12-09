@@ -331,7 +331,7 @@ export class NocoClient {
 
   /** 分类短名列表（用于校验配置是否正确） */
   async cats(): Promise<string[]> {
-    const text: string = await this.request(this.withKey('/cats'), http.RequestMethod.GET, '');
+    const text: string = await this.request(this.withKey('/cats?force=1'), http.RequestMethod.GET, '');
     const obj: Record<string, Object> = JSON.parse(text) as Record<string, Object>;
     const full: string[] = obj['full'] as string[];
     return full !== undefined && full !== null ? full : [];
@@ -339,7 +339,7 @@ export class NocoClient {
 
   /** 分类全名列表（含支出/收入全部，用于分类动态刷新） */
   async catsDetail(): Promise<CatsDetail> {
-    const text: string = await this.request(this.withKey('/cats'), http.RequestMethod.GET, '');
+    const text: string = await this.request(this.withKey('/cats?force=1'), http.RequestMethod.GET, '');
     return JSON.parse(text) as CatsDetail;
   }
 
