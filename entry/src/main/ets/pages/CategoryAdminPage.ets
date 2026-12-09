@@ -45,8 +45,10 @@ struct AdminFormDialog {
   initialFlag: string = '支出';
   initialProject: string = '';
   projectNames: string[] = [];
-  onConfirm?: (name: string, flag: string, project: string, done?: () => void) => void;
+  onConfirm?: (name: string, flag: string, project: string, done?: (ok: boolean) => void) => void;
   onDelete?: () => void;
+  /** 保存中状态：显示加载动画并禁用操作，成功后关弹框、失败恢复表单 */
+  @State submitting: boolean = false;
   @State nameInput: string = '';
   @State pickedFlag: string = '支出';
   @State pickedProject: string = '';
@@ -101,9 +103,14 @@ struct AdminFormDialog {
       promptAction.showToast({ message: '请先选择项目', duration: 1800 });
       return;
     }
-    /** 不在这里关弹窗：校验失败（如「项目 X 下已有明细 Y」）要保留用户已输入的内容 */
-    this.onConfirm?.(name, this.pickedFlag, this.pickedProject, (): void => {
-      this.controller.close();
+    /** 进入提交态：显示加载动画；成功后关弹窗，失败恢复表单保留输入 */
+    this.submitting = true;
+    this.onConfirm?.(name, this.pickedFlag, this.pickedProject, (ok: boolean): void => {
+      if (ok) {
+        this.controller.close();
+      } else {
+        this.submitting = false;
+      }
     });
   }
 
@@ -199,6 +206,9 @@ struct AdminFormDialog {
             .fontColor($r('app.color.expense_red'))
             .padding({ left: 12, right: 12, top: 10, bottom: 10 })
             .onClick(() => {
+              if (this.submitting) {
+                return;
+              }
               this.controller.close();
               this.onDelete?.();
             });
@@ -211,14 +221,36 @@ struct AdminFormDialog {
           .height(40)
           .margin({ right: 10 })
           .onClick(() => {
+            if (this.submitting) {
+              return;
+            }
             this.controller.close();
           });
-        Button('保存')
-          .fontSize(15)
+        Button() {
+          if (this.submitting) {
+            Row() {
+              LoadingProgress()
+                .width(18)
+                .height(18)
+                .color(Color.White);
+              Text('保存中')
+                .fontSize(15)
+                .fontColor($r('app.color.text_on_dark'))
+                .margin({ left: 6 });
+            }
+          } else {
+            Text('保存')
+              .fontSize(15)
+              .fontColor($r('app.color.text_on_dark'));
+          }
+        }
           .fontColor($r('app.color.text_on_dark'))
           .backgroundColor($r('app.color.accent_orange'))
           .height(40)
           .onClick(() => {
+            if (this.submitting) {
+              return;
+            }
             this.submit();
           });
       }
@@ -477,7 +509,7 @@ export struct CategoryAdminContent {
         initialFlag: flag,
         initialProject: project,
         projectNames: this.allProjectNames(),
-        onConfirm: (n: string, f: string, pj: string, done?: () => void): void => {
+        onConfirm: (n: string, f: string, pj: string, done?: (ok: boolean) => void): void => {
           this.submitForm(mode, n, f, pj, done);
         },
         onDelete: onDelete
@@ -534,17 +566,19 @@ export struct CategoryAdminContent {
   // ---------------- 写操作 ----------------
 
   private async submitForm(mode: AdminFormMode, name: string, flag: string,
-    project: string, done?: () => void): Promise<void> {
-    if (this.busy) {
-      return;
-    }
-    const client: NocoClient | null = this.makeClient();
-    if (client === null) {
-      this.toast('未配置同步服务器，请先到「设置 → 数据同步」填写');
-      return;
-    }
-    this.busy = true;
+    project: string, done?: (ok: boolean) => void): Promise<void> {
+    let ok: boolean = false;
     try {
+      if (this.busy) {
+        return;
+      }
+      const client: NocoClient | null = this.makeClient();
+      if (client === null) {
+        this.toast('未配置同步服务器，请先到「设置 → 数据同步」填写');
+        return;
+      }
+      this.busy = true;
+      try {
       let res: AdminOpResult = new AdminOpResult();
       if (mode === AdminFormMode.CreateProject) {
         res = await client.adminCreateProject(name, flag);
@@ -580,12 +614,16 @@ export struct CategoryAdminContent {
         '已保存' : '已添加';
       this.toast(tip);
       await this.afterChange();
-      done?.();   // 仅在成功时关闭弹窗；失败保留输入内容让用户改
+      ok = true;
     } catch (e) {
       const err = e as Error;
       this.toast(`请求失败：${err.message}`);
     } finally {
       this.busy = false;
+    }
+    } finally {
+      // 统一通知弹框：成功关弹窗，失败恢复表单（保留输入内容让用户改）
+      done?.(ok);
     }
   }
 

@@ -107,7 +107,7 @@ export struct SettingsContent {
 
   // ---------------- 线性图标 ----------------
 
-  /** 顶部星光图标（四角星） */
+  /** 顶部星光图标（四角星）：放大 1.4 倍，与圆形底框更协调 */
   @Builder
   starIcon() {
     Path()
@@ -115,6 +115,7 @@ export struct SettingsContent {
       .fill(this.iconColor)
       .width(28)
       .height(28)
+      .scale({ x: 1.4, y: 1.4 })
   }
 
   /** 预算图标（钱包：圆角方框 + 横向开口） */
@@ -251,8 +252,8 @@ export struct SettingsContent {
           Stack() {
             this.starIcon();
           }
-          .width(28)
-          .height(28);
+          .width(40)
+          .height(40);
         }
         .width(56)
         .height(56)
