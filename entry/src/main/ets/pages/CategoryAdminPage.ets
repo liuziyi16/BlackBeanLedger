@@ -707,18 +707,20 @@ export struct CategoryAdminContent {
 
   private async submitForm(mode: AdminFormMode, name: string, flag: string,
     project: string, done?: (ok: boolean) => void): Promise<void> {
-    let ok: boolean = false;
+    if (this.busy) {
+      done?.(false);
+      return;
+    }
+    const client: NocoClient | null = this.makeClient();
+    if (client === null) {
+      this.toast('未配置同步服务器，请先到「设置 → 数据同步」填写');
+      done?.(false);
+      return;
+    }
+    this.busy = true;
+    // 保证 done 只通知一次：成功后立即关弹窗，后台刷新失败也不能再回头改表单态
+    let notified: boolean = false;
     try {
-      if (this.busy) {
-        return;
-      }
-      const client: NocoClient | null = this.makeClient();
-      if (client === null) {
-        this.toast('未配置同步服务器，请先到「设置 → 数据同步」填写');
-        return;
-      }
-      this.busy = true;
-      try {
       let res: AdminOpResult = new AdminOpResult();
       if (mode === AdminFormMode.CreateProject) {
         res = await client.adminCreateProject(name, flag);
@@ -727,6 +729,8 @@ export struct CategoryAdminContent {
       } else if (mode === AdminFormMode.CreateDetail) {
         if (project.length === 0) {
           this.toast('请先选择项目');
+          done?.(false);
+          notified = true;
           return;
         }
         res = await client.adminCreateDetail(project, name);
@@ -748,22 +752,26 @@ export struct CategoryAdminContent {
         } else {
           this.toast(msg);
         }
+        done?.(false);
+        notified = true;
         return;
       }
+      // 服务端已确认成功：先提示、立即关弹窗，不让本地刷新阻塞用户
       const tip: string = (mode === AdminFormMode.EditProject || mode === AdminFormMode.EditDetail) ?
         '已保存' : '已添加';
       this.toast(tip);
+      notified = true;
+      done?.(true);
+      // 后台刷新分类缓存与树，网络慢/失败都不影响弹窗已关闭
       await this.afterChange();
-      ok = true;
     } catch (e) {
       const err = e as Error;
       this.toast(`请求失败：${err.message}`);
+      if (!notified) {
+        done?.(false);
+      }
     } finally {
       this.busy = false;
-    }
-    } finally {
-      // 统一通知弹框：成功关弹窗，失败恢复表单（保留输入内容让用户改）
-      done?.(ok);
     }
   }
 
