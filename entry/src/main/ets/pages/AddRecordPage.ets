@@ -47,6 +47,8 @@ export struct AddRecordContent {
   @State displayDate: string = '今天';
   /** 编辑模式：传入待编辑的记录 */
   @Prop editRecord?: Record;
+  /** 底部按钮区距离容器底边的留白：弹窗内 20 足够，独立页面要更大避免贴住屏幕底边/手势区 */
+  @Prop bottomInset: number = 20;
   private db: RecordDatabase = RecordDatabase.getInstance();
   private budgetPrefs: BudgetPreferences = BudgetPreferences.getInstance();
   onSaved?: () => void;
@@ -481,28 +483,34 @@ export struct AddRecordContent {
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring);
 
-      // 底部固定按钮
-      Row() {
-        Button('取消')
-          .fontSize(16)
-          .fontColor($r('app.color.text_medium'))
-          .backgroundColor($r('app.color.card_background'))
-          .layoutWeight(1)
-          .height(48)
-          .margin({ right: 10 })
-          .onClick(() => { if (this.onCancel) { this.onCancel(); } });
+      // 底部固定按钮（往上抬，避开屏幕底边与手势区）
+      Column() {
+        Row() {
+          Button('取消')
+            .fontSize(16)
+            .fontColor($r('app.color.text_medium'))
+            .backgroundColor($r('app.color.card_background'))
+            .layoutWeight(1)
+            .height(52)
+            .borderRadius(26)
+            .margin({ right: 10 })
+            .onClick(() => { if (this.onCancel) { this.onCancel(); } });
 
-        Button('保存')
-          .fontSize(16)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Color.White)
-          .backgroundColor($r('app.color.accent_orange'))
-          .layoutWeight(2)
-          .height(48)
-          .onClick(() => { this.saveRecord(); });
+          Button('保存')
+            .fontSize(16)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Color.White)
+            .backgroundColor($r('app.color.accent_orange'))
+            .layoutWeight(2)
+            .height(52)
+            .borderRadius(26)
+            .onClick(() => { this.saveRecord(); });
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16 });
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 10, bottom: 20 })
+      .padding({ top: 10, bottom: this.bottomInset })
       .backgroundColor($r('app.color.page_background'));
     }
     .width('100%')
@@ -569,6 +577,7 @@ struct AddRecordPage {
       AddRecordContent({
         editRecord: this.editRecord,
         detailVersion: this.detailVersion,
+        bottomInset: 40,
         onCancel: () => { router.back(); },
         onSaved: () => {
           if (this.isEdit) {
