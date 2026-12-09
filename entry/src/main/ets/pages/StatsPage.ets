@@ -40,6 +40,12 @@ const RING_COLORS: string[] = [
 export struct StatsContent {
   @State totalExpense: number = 0;
   @State totalIncome: number = 0;
+  /** 数字滚动动画显示值 */
+  @State displayExpense: number = 0;
+  @State displayIncome: number = 0;
+  private countTimer: number = -1;
+  /** 当前选中的主 Tab 索引（由外层 Index 传入），切到统计页时重播数字动画 */
+  @Prop @Watch('onActiveTabChanged') activeTab: number = 0;
   @State categoryStats: CategoryStat[] = [];
   @State periodTitle: string = '';
   @State isLoading: boolean = true;
@@ -263,6 +269,42 @@ export struct StatsContent {
   /**
    * 加载统计数据：按选中周期前缀过滤本地记录
    */
+  /** 外层切到统计页（index=1）时重播数字滚动 */
+  onActiveTabChanged(): void {
+    if (this.activeTab === 1) {
+      this.animateNumbers();
+    }
+  }
+
+  /** 数字滚动动画：总支出/总收入/结余从 0 缓动到目标值（easeOutCubic，约 700ms） */
+  private animateNumbers(): void {
+    if (this.countTimer >= 0) {
+      clearInterval(this.countTimer);
+      this.countTimer = -1;
+    }
+    const targetExpense: number = this.totalExpense;
+    const targetIncome: number = this.totalIncome;
+    this.displayExpense = 0;
+    this.displayIncome = 0;
+    const duration: number = 700;
+    const stepMs: number = 16;
+    const totalSteps: number = Math.max(1, Math.floor(duration / stepMs));
+    let step: number = 0;
+    this.countTimer = setInterval(() => {
+      step++;
+      const progress: number = Math.min(step / totalSteps, 1);
+      const eased: number = 1 - Math.pow(1 - progress, 3);
+      this.displayExpense = targetExpense * eased;
+      this.displayIncome = targetIncome * eased;
+      if (step >= totalSteps) {
+        clearInterval(this.countTimer);
+        this.countTimer = -1;
+        this.displayExpense = targetExpense;
+        this.displayIncome = targetIncome;
+      }
+    }, stepMs);
+  }
+
   async loadStats(): Promise<void> {
     this.isLoading = true;
     try {
@@ -289,6 +331,7 @@ export struct StatsContent {
       }
       this.totalExpense = expense;
       this.totalIncome = income;
+      this.animateNumbers();
       this.categoryStats = this.buildCategoryStats(expenseRecords);
 
       setTimeout(() => {
@@ -499,7 +542,7 @@ export struct StatsContent {
             .fontSize(12)
             .fontColor($r('app.color.text_on_dark_secondary'))
             .margin({ bottom: 4 });
-          Text('¥' + this.formatAmount(this.totalExpense))
+          Text('¥' + this.formatAmount(this.displayExpense))
             .fontSize(22)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.expense_red'));
@@ -514,7 +557,7 @@ export struct StatsContent {
             .fontSize(12)
             .fontColor($r('app.color.text_on_dark_secondary'))
             .margin({ bottom: 4 });
-          Text('¥' + this.formatAmount(this.totalIncome))
+          Text('¥' + this.formatAmount(this.displayIncome))
             .fontSize(22)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.income_green'));
@@ -529,7 +572,7 @@ export struct StatsContent {
             .fontSize(12)
             .fontColor($r('app.color.text_on_dark_secondary'))
             .margin({ bottom: 4 });
-          Text('¥' + this.formatAmount(this.totalIncome - this.totalExpense))
+          Text('¥' + this.formatAmount(this.displayIncome - this.displayExpense))
             .fontSize(22)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_on_dark'));

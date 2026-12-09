@@ -27,6 +27,9 @@ export struct AddRecordContent {
   @State selectedCategory: string = EXPENSE_CATEGORIES[0].name;
   @State categoryNames: string[] = [];
   @State categoryOptions: SelectOption[] = [];
+  /** 分类 Select 的显示文字 / 高亮索引（必须 $$ 双向绑定，否则编辑模式不反显） */
+  @State categorySelectValue: string = EXPENSE_CATEGORIES[0].name;
+  @State categorySelectIndex: number = 0;
   /** 明细（可选），空串表示「无」 */
   @State selectedDetail: string = '';
   /** 明细节项（服务端下发，进页面 / 父页面重新显示时刷新） */
@@ -34,6 +37,9 @@ export struct AddRecordContent {
   /** 下拉框显示项：第 0 项是「无」 */
   @State detailSelectNames: string[] = ['无'];
   @State detailSelectOptions: SelectOption[] = [{ value: '无' }];
+  /** 明细 Select 的显示文字 / 高亮索引（同上，编辑模式必须反显） */
+  @State detailSelectValue: string = '无';
+  @State detailSelectIndex: number = 0;
   /** 父页面每次显示时递增，用来触发明细选项重新读取（同步后选项可能已经变了） */
   @Prop @Watch('onDetailVersionChange') detailVersion: number = 0;
   @State note: string = '';
@@ -83,6 +89,7 @@ export struct AddRecordContent {
       opts.push({ value: n });
     }
     this.categoryOptions = opts;
+    this.syncSelectDisplay();
   }
 
   /**
@@ -113,6 +120,7 @@ export struct AddRecordContent {
     }
     this.detailSelectNames = names;
     this.detailSelectOptions = opts;
+    this.syncSelectDisplay();
   }
 
   /**
@@ -134,15 +142,25 @@ export struct AddRecordContent {
     return this.currentType === 'expense' && this.detailOptions.length > 0;
   }
 
-  private categorySelectedIndex(): number {
-    const i: number = this.categoryNames.indexOf(this.selectedCategory);
-    return i >= 0 ? i : 0;
-  }
-
-  private detailSelectedIndex(): number {
+  /**
+   * 把当前选中值同步到两个 Select 的显示文字 / 高亮索引。
+   *
+   * ArkUI Select 的按钮文字由 value() 决定，selected() 只控制展开菜单的高亮；
+   * 两者都必须用 $$ 双向绑定的状态变量驱动，外部改状态（尤其是编辑模式填充、
+   * 切换收支、切换项目、父页面同步后刷新选项）才能反显。
+   * 任何改动 selectedCategory / selectedDetail / 选项数组的地方都要调一次。
+   */
+  private syncSelectDisplay(): void {
+    // 分类
+    const ci: number = this.categoryNames.indexOf(this.selectedCategory);
+    this.categorySelectIndex = ci >= 0 ? ci : 0;
+    this.categorySelectValue = ci >= 0 ? this.categoryNames[ci] :
+      (this.categoryNames.length > 0 ? this.categoryNames[0] : '');
+    // 明细：空串对应「无」
     const key: string = this.selectedDetail.length === 0 ? '无' : this.selectedDetail;
-    const i: number = this.detailSelectNames.indexOf(key);
-    return i >= 0 ? i : 0;
+    const di: number = this.detailSelectNames.indexOf(key);
+    this.detailSelectIndex = di >= 0 ? di : 0;
+    this.detailSelectValue = di >= 0 ? this.detailSelectNames[di] : '无';
   }
 
   /** 编辑模式：用已有数据填充表单 */
@@ -365,7 +383,8 @@ export struct AddRecordContent {
               .fontColor($r('app.color.text_medium'))
               .width(72);
             Select(this.categoryOptions)
-              .selected(this.categorySelectedIndex())
+              .selected($$this.categorySelectIndex)
+              .value($$this.categorySelectValue)
               .fontColor($r('app.color.text_primary'))
               .font({ size: 15 })
               .backgroundColor($r('app.color.card_background'))
@@ -374,6 +393,7 @@ export struct AddRecordContent {
                 if (index >= 0 && index < this.categoryNames.length) {
                   this.selectedCategory = this.categoryNames[index];
                   this.onProjectChanged();
+                  this.syncSelectDisplay();
                 }
               });
           }
@@ -391,7 +411,8 @@ export struct AddRecordContent {
                 .fontColor($r('app.color.text_medium'))
                 .width(72);
               Select(this.detailSelectOptions)
-                .selected(this.detailSelectedIndex())
+                .selected($$this.detailSelectIndex)
+                .value($$this.detailSelectValue)
                 .fontColor($r('app.color.text_primary'))
                 .font({ size: 15 })
                 .backgroundColor($r('app.color.card_background'))
@@ -399,6 +420,7 @@ export struct AddRecordContent {
                 .onSelect((index: number) => {
                   if (index >= 0 && index < this.detailSelectNames.length) {
                     this.selectedDetail = index === 0 ? '' : this.detailSelectNames[index];
+                    this.syncSelectDisplay();
                   }
                 });
             }

@@ -680,13 +680,109 @@ export struct CategoryAdminContent {
 
   // ---------------- 视图 ----------------
 
+  /** 标签线性图标（菱形外框 + 中心圆孔） */
+  @Builder
+  tagIconView() {
+    Stack({ alignContent: Alignment.Center }) {
+      Row()
+        .width(10)
+        .height(10)
+        .border({ width: 1.5, color: $r('app.color.text_primary') })
+        .borderRadius(2)
+        .rotate({ angle: 45 });
+      Row()
+        .width(3)
+        .height(3)
+        .borderRadius(1.5)
+        .backgroundColor($r('app.color.text_primary'));
+    }
+    .width(16)
+    .height(16)
+  }
+
+  /** 刷新线性图标（开口圆弧 + 箭头）；用 scale 整体放大，避免 Path 坐标超出绘制区 */
+  @Builder
+  refreshIconView() {
+    Stack({ alignContent: Alignment.Center }) {
+      Path()
+        .commands('M 13 5 A 6 6 0 1 0 14 10')
+        .stroke($r('app.color.text_primary'))
+        .strokeWidth(1.5)
+        .fill(Color.Transparent);
+      Path()
+        .commands('M 10 2 L 14 3 L 14 7')
+        .stroke($r('app.color.text_primary'))
+        .strokeWidth(1.5)
+        .fill(Color.Transparent);
+    }
+    .width(16)
+    .height(16)
+    .scale({ x: 2.1, y: 2.1 })
+  }
+
+  /** 编辑线性图标（铅笔：斜杆 + 笔尖） */
+  @Builder
+  editIconView() {
+    Stack({ alignContent: Alignment.Center }) {
+      Row()
+        .width(9)
+        .height(1.6)
+        .backgroundColor($r('app.color.text_primary'))
+        .borderRadius(1)
+        .rotate({ angle: -45 })
+        .offset({ y: -2 });
+      Path()
+        .commands('M 4 12 L 4 14 L 6 14 L 13 7 L 11 5 Z')
+        .stroke($r('app.color.text_primary'))
+        .strokeWidth(1.3)
+        .fill(Color.Transparent);
+    }
+    .width(16)
+    .height(16)
+  }
+
+  /** 删除线性图标（垃圾箱：盖子 + 箱体 + 两条竖纹） */
+  @Builder
+  deleteIconView() {
+    Column() {
+      Row()
+        .width(4)
+        .height(1.4)
+        .backgroundColor($r('app.color.text_primary'))
+        .borderRadius(1);
+      Row()
+        .width(11)
+        .height(1.4)
+        .backgroundColor($r('app.color.text_primary'))
+        .borderRadius(1)
+        .margin({ top: 3 });
+      Row() {
+        Row().width(1.3).height(7).backgroundColor($r('app.color.text_primary')).borderRadius(1);
+        Row().width(1.3).height(7).backgroundColor($r('app.color.text_primary')).borderRadius(1);
+        Row().width(1.3).height(7).backgroundColor($r('app.color.text_primary')).borderRadius(1);
+      }
+      .width(9)
+      .height(7)
+      .justifyContent(FlexAlign.SpaceBetween)
+      .margin({ top: 2 });
+    }
+    .width(16)
+    .height(16)
+    .alignItems(HorizontalAlign.Center)
+    .justifyContent(FlexAlign.Center)
+  }
+
   @Builder
   buildHeader() {
     Row() {
-      Text('🏷️ 分类维护')
-        .fontSize(18)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.text_primary'));
+      Row() {
+        this.tagIconView();
+        Text('分类维护')
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary'))
+          .margin({ left: 8 });
+      }
 
       Blank();
 
@@ -704,18 +800,18 @@ export struct CategoryAdminContent {
       });
 
       Button() {
-        Text('🔄').fontSize(16);
+        this.refreshIconView();
       }
       .type(ButtonType.Circle)
       .backgroundColor($r('app.color.page_background'))
-      .width(34)
-      .height(34)
+      .width(60)
+      .height(60)
       .onClick(() => {
         this.loadTree(true);
       });
     }
     .width('100%')
-    .height(48)
+    .height(66)
     .padding({ left: 16, right: 12 })
     .alignItems(VerticalAlign.Center);
   }
@@ -835,9 +931,9 @@ export struct CategoryAdminContent {
             .fontColor($r('app.color.text_secondary'))
             .margin({ left: 8 });
           Blank();
-          Text(this.expandedId === p.id ? '▴' : '▾')
-            .fontSize(13)
-            .fontColor($r('app.color.arrow_chevron'))
+          Text(this.expandedId === p.id ? '▲' : '▼')
+            .fontSize(15)
+            .fontColor($r('app.color.text_secondary'))
             .margin({ right: 4 });
         }
         .layoutWeight(1)
@@ -847,15 +943,13 @@ export struct CategoryAdminContent {
           this.expandedId = this.expandedId === p.id ? 0 : p.id;
         });
 
-        Text('✏️')
-          .fontSize(14)
-          .padding({ left: 8, right: 8, top: 8, bottom: 8 })
+        Stack() { this.editIconView(); }
+          .width(30).height(30)
           .onClick(() => {
             this.editProject(p);
           });
-        Text('🗑')
-          .fontSize(14)
-          .padding({ left: 8, right: 8, top: 8, bottom: 8 })
+        Stack() { this.deleteIconView(); }
+          .width(30).height(30)
           .onClick(() => {
             this.askDeleteProject(p);
           });

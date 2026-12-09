@@ -77,9 +77,25 @@ struct Index {
   @State monthlyIncome: number = 0;
   @State monthlyExpense: number = 0;
   @State monthlyBalance: number = 0;
+  /** 统计卡片数字滚动动画的显示值（真实值仍用 monthlyXxx） */
+  @State animBalance: number = 0;
+  @State animIncome: number = 0;
+  @State animExpense: number = 0;
+  private countTimer: number = -1;
+  /** 统计卡片当前展示的年月（左右箭头切换） */
+  @State statYear: number = 0;
+  @State statMonth: number = 0;
+  /** 卡片金额是否隐藏（眼睛图标切换） */
+  @State hideAmount: boolean = false;
+  /** 上方统计卡片是否折叠（标题栏的折叠按钮常驻，保证可再次展开） */
+  @State isTopCollapsed: boolean = false;
   @State isRefreshing: boolean = false;
   @State isEmpty: boolean = false;
   @State currentTabIndex: number = 0;
+  /** 导航点击沉浸光感：涟漪所在项 / 缩放 / 透明度 */
+  @State navRippleIdx: number = -1;
+  @State navRippleScale: number = 1;
+  @State navRippleOpacity: number = 0;
   @State private dataVersion: number = 0;
   /** 搜索关键词（金额 / 分类项目 / 明细 / 备注 / 日期） */
   @State searchText: string = '';
@@ -248,18 +264,79 @@ struct Index {
     await this.loadData();
   }
 
-  /** 加载统计数据与记录列表 */
-  async loadData(): Promise<void> {
-    try {
-      const currentYM = DateUtil.getCurrentYearMonth();
-      const year: number = currentYM.year;
-      const month: number = currentYM.month;
-      this.monthTitle = `${year}年${String(month).padStart(2, '0')}月`;
+  /**
+   * 统计卡片数字滚动动画：从 0 缓动到目标值（easeOutCubic，约 700ms）。
+   * 用 setInterval 逐帧更新 @State，避免 animateTo 对纯数字 Text 不生效的问题。
+   */
+  private animateCardNumbers(): void {
+    if (this.countTimer >= 0) {
+      clearInterval(this.countTimer);
+      this.countTimer = -1;
+    }
+    const targetBalance: number = this.monthlyBalance;
+    const targetIncome: number = this.monthlyIncome;
+    const targetExpense: number = this.monthlyExpense;
+    this.animBalance = 0;
+    this.animIncome = 0;
+    this.animExpense = 0;
+    const duration: number = 700;
+    const stepMs: number = 16;
+    const totalSteps: number = Math.max(1, Math.floor(duration / stepMs));
+    let step: number = 0;
+    this.countTimer = setInterval(() => {
+      step++;
+      const progress: number = Math.min(step / totalSteps, 1);
+      const eased: number = 1 - Math.pow(1 - progress, 3);
+      this.animBalance = targetBalance * eased;
+      this.animIncome = targetIncome * eased;
+      this.animExpense = targetExpense * eased;
+      if (step >= totalSteps) {
+        clearInterval(this.countTimer);
+        this.countTimer = -1;
+        this.animBalance = targetBalance;
+        this.animIncome = targetIncome;
+        this.animExpense = targetExpense;
+      }
+    }, stepMs);
+  }
 
+  /** 按指定年月刷新统计卡片（左右箭头切月时调用） */
+  async loadMonthStats(year: number, month: number): Promise<void> {
+    try {
       const stats = await this.db.getMonthStats(year, month);
       this.monthlyIncome = stats.totalIncome;
       this.monthlyExpense = stats.totalExpense;
       this.monthlyBalance = this.monthlyIncome - this.monthlyExpense;
+      this.monthTitle = `${year}年${String(month).padStart(2, '0')}月`;
+      this.animateCardNumbers();
+    } catch (err) {
+      console.error(`月度统计加载失败: ${JSON.stringify(err)}`);
+    }
+  }
+
+  /** 统计卡片切换月份：delta = -1 上个月 / +1 下个月 */
+  private changeStatMonth(delta: number): void {
+    let y: number = this.statYear;
+    let m: number = this.statMonth + delta;
+    if (m < 1) {
+      m = 12;
+      y -= 1;
+    } else if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+    this.statYear = y;
+    this.statMonth = m;
+    this.loadMonthStats(y, m);
+  }
+
+  /** 加载统计数据与记录列表 */
+  async loadData(): Promise<void> {
+    try {
+      const currentYM = DateUtil.getCurrentYearMonth();
+      this.statYear = currentYM.year;
+      this.statMonth = currentYM.month;
+      await this.loadMonthStats(currentYM.year, currentYM.month);
 
       this.allRecords = await this.db.getAllRecords();
       this.refreshDatePickers();
@@ -449,10 +526,12 @@ struct Index {
   }
 
   build() {
-    Tabs({ index: this.currentTabIndex, controller: this.tabsController }) {
-      // Tab 0: 明细
-      TabContent() {
-        Stack({ alignContent: Alignment.Bottom }) {
+    // 悬浮胶囊导航叠加在 Tabs 之上：隐藏系统平铺 TabBar，用自定义药丸导航切换
+    Stack({ alignContent: Alignment.Bottom }) {
+      Tabs({ index: this.currentTabIndex, controller: this.tabsController }) {
+        // Tab 0: 明细
+        TabContent() {
+        Stack({ alignContent: Alignment.BottomEnd }) {
           Column() {
             // 顶部：可点日期 + 搜索 + 设置
             this.buildTitleBar();
@@ -462,10 +541,10 @@ struct Index {
               this.buildSearchBar();
             }
 
-            // 黑色统计卡片（搜索时隐藏，把空间留给结果）
-            if (!this.searchMode) {
+            // 黑色统计卡片（搜索时隐藏，把空间留给结果；也可用标题栏折叠按钮收起）
+            if (!this.searchMode && !this.isTopCollapsed) {
               this.buildStatsCard();
-            } else {
+            } else if (this.searchMode) {
               Row() {
                 Text(`共 ${this.resultCount} 条匹配`)
                   .fontSize(12)
@@ -502,6 +581,8 @@ struct Index {
               }
               .width('100%')
               .layoutWeight(1)
+              // 底部留白，避免最后一条记录被悬浮胶囊导航遮挡
+              .padding({ bottom: 70 })
               .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 60 })
             }
             .onRefreshing(() => {
@@ -513,18 +594,18 @@ struct Index {
           .width('100%')
           .height('100%')
 
-          // 黑色圆形加号按钮
+          // 悬浮圆形加号按钮（位于胶囊导航上方，参考蓝色圆钮）
           Button() {
             Text('+')
               .fontSize(32)
-              .fontColor($r('app.color.text_on_dark'))
+              .fontColor(Color.White)
           }
           .type(ButtonType.Circle)
           .width(56)
           .height(56)
-          .backgroundColor($r('app.color.dark_card_background'))
-          .shadow({ radius: 12, color: $r('app.color.shadow_color'), offsetY: 4 })
-          .margin({ bottom: 16 })
+          .backgroundColor($r('app.color.accent_blue'))
+          .shadow({ radius: 14, color: '#80007AFF', offsetY: 5 })
+          .margin({ right: 20, bottom: 76 })
           .onClick(() => {
             this.addDialogController.open();
           })
@@ -538,6 +619,7 @@ struct Index {
       // Tab 1: 统计（点击分类项下钻到明细）
       TabContent() {
         StatsContent({
+          activeTab: this.currentTabIndex,
           onDrillDown: (period: string, category: string): void => {
             this.handleDrillDown(period, category);
           }
@@ -557,12 +639,216 @@ struct Index {
       }
       .tabBar('⚙️ 设置')
     }
-    .barWidth('100%')
-    .barHeight(56)
-    .barPosition(BarPosition.End)
-    .vertical(false)
-    .width('100%')
-    .height('100%')
+      .barWidth(0)
+      .barHeight(0)
+      .vertical(false)
+      .width('100%')
+      .height('100%')
+      // 手指左右滑动页签时同步当前索引，保证悬浮导航高亮跟随
+      .onChange((index: number) => {
+        this.currentTabIndex = index;
+        // 切回明细页时重播统计卡片数字滚动
+        if (index === 0) {
+          this.animateCardNumbers();
+        }
+      })
+
+      // 悬浮胶囊主导航（叠加在 Tabs 之上，参考药丸形毛玻璃风格）
+      this.buildFloatingNav()
+    }
+  }
+
+  /**
+   * 悬浮胶囊主导航：药丸形圆角、深色底、浮起阴影。
+   * 四项「明细 / 统计 / 分类 / 设置」使用 Path 矢量线性图标 + 文字，选中项高亮。
+   * 图标改为简约二维线条后，导航条高度从 60 压缩到 48。
+   * 点击直接切 TabsController，保持下钻等既有逻辑不变。
+   */
+  @Builder
+  buildFloatingNav() {
+    Row() {
+      ForEach([0, 1, 2, 3], (idx: number) => {
+        Column() {
+          Stack() {
+            // 沉浸光感：选中项背后常驻柔和橙色光晕，切换时平滑淡入淡出
+            Row()
+              .width(34)
+              .height(26)
+              .borderRadius(17)
+              .backgroundColor(idx === this.currentTabIndex ? '#26FF6F00' : Color.Transparent)
+              .animation({ duration: 260, curve: Curve.EaseOut })
+            // 沉浸光感：点击瞬间涟漪向外扩散并淡出
+            if (this.navRippleIdx === idx) {
+              Row()
+                .width(26)
+                .height(26)
+                .borderRadius(13)
+                .backgroundColor('#59FF6F00')
+                .scale({ x: this.navRippleScale, y: this.navRippleScale })
+                .opacity(this.navRippleOpacity)
+            }
+            this.navIconView(idx)
+          }
+          .width(40)
+          .height(28)
+          .alignContent(Alignment.Center)
+          Text(this.navLabel(idx))
+            .fontSize(11)
+            .fontWeight(idx === this.currentTabIndex ? FontWeight.Bold : FontWeight.Normal)
+            .fontColor(idx === this.currentTabIndex ?
+              $r('app.color.accent_orange') : $r('app.color.text_light'))
+            .margin({ top: 2 });
+        }
+        .width('25%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+        .onClick(() => {
+          this.onNavItemClick(idx);
+        })
+      })
+    }
+    .width('90%')
+    .height(48)
+    .margin({ bottom: 14 })
+    .borderRadius(24)
+    .backgroundColor('#1C1C1E')
+    .shadow({ radius: 16, color: '#801C1C1E', offsetY: 5 })
+    .justifyContent(FlexAlign.Center)
+  }
+
+  /**
+   * 点击导航项：切换页签 + 触发沉浸光感涟漪。
+   * 先设涟漪起点（小、不透明），用 animateTo 驱动到放大并淡出，形成柔和扩散反馈。
+   */
+  private onNavItemClick(idx: number): void {
+    this.currentTabIndex = idx;
+    this.tabsController.changeIndex(idx);
+    this.navRippleIdx = idx;
+    this.navRippleScale = 0.6;
+    this.navRippleOpacity = 1;
+    this.getUIContext().animateTo({ duration: 420, curve: Curve.EaseOut }, () => {
+      this.navRippleScale = 2.2;
+      this.navRippleOpacity = 0;
+    });
+  }
+
+  /** 导航图标颜色：选中橙色，未选中浅灰。直接读 @State 保证切页签时实时刷新。 */
+  private navColor(idx: number): Resource {
+    return idx === this.currentTabIndex ?
+      $r('app.color.accent_orange') : $r('app.color.text_light');
+  }
+
+  /**
+   * 简约二维线性图标 —— 用 Row/圆角方块等基本形状按 vp 直接绘制，
+   * 尺寸所见即所得，避免 Path 坐标不随组件尺寸缩放导致图标偏小。
+   * 选中态在 Builder 内直接读取 currentTabIndex，@Builder 按值传参无法触发刷新，
+   * 因此不再把 active 作为参数传入。
+   */
+  @Builder
+  navIconView(idx: number) {
+    Column() {
+      if (idx === 0) {
+        // 明细：三条横线（再缩小 25%，约 16vp）
+        Column() {
+          Row().width(15).height(1.5).backgroundColor(this.navColor(idx)).borderRadius(1);
+          Row().width(15).height(1.5).backgroundColor(this.navColor(idx)).borderRadius(1).margin({ top: 4 });
+          Row().width(15).height(1.5).backgroundColor(this.navColor(idx)).borderRadius(1).margin({ top: 4 });
+        }
+        .height(16)
+        .justifyContent(FlexAlign.Center)
+      } else if (idx === 1) {
+        // 统计：三根柱状
+        Row() {
+          Column().width(3).height(8).backgroundColor(this.navColor(idx)).borderRadius(1.5);
+          Column().width(3).height(15).backgroundColor(this.navColor(idx)).borderRadius(1.5).margin({ left: 4 });
+          Column().width(3).height(11).backgroundColor(this.navColor(idx)).borderRadius(1.5).margin({ left: 4 });
+        }
+        .height(16)
+        .alignItems(VerticalAlign.Bottom)
+      } else if (idx === 2) {
+        // 分类：四宫格
+        Column() {
+          Row() {
+            Row().width(7).height(7).backgroundColor(this.navColor(idx)).borderRadius(1.5);
+            Row().width(7).height(7).backgroundColor(this.navColor(idx)).borderRadius(1.5).margin({ left: 2 });
+          }
+          Row() {
+            Row().width(7).height(7).backgroundColor(this.navColor(idx)).borderRadius(1.5);
+            Row().width(7).height(7).backgroundColor(this.navColor(idx)).borderRadius(1.5).margin({ left: 2 });
+          }
+          .margin({ top: 2 })
+        }
+        .width(16)
+        .height(16)
+      } else {
+        // 设置：三条带滑块的横线
+        Column() {
+          Stack({ alignContent: Alignment.Center }) {
+            Row().width(15).height(1.5).backgroundColor(this.navColor(idx)).borderRadius(1);
+            Row().width(5).height(5).backgroundColor(this.navColor(idx)).borderRadius(2.5).offset({ x: 3 });
+          }
+          .height(5)
+          Stack({ alignContent: Alignment.Center }) {
+            Row().width(15).height(1.5).backgroundColor(this.navColor(idx)).borderRadius(1);
+            Row().width(5).height(5).backgroundColor(this.navColor(idx)).borderRadius(2.5).offset({ x: 8 });
+          }
+          .height(5).margin({ top: 1.5 })
+          Stack({ alignContent: Alignment.Center }) {
+            Row().width(15).height(1.5).backgroundColor(this.navColor(idx)).borderRadius(1);
+            Row().width(5).height(5).backgroundColor(this.navColor(idx)).borderRadius(2.5).offset({ x: 5 });
+          }
+          .height(5).margin({ top: 1.5 })
+        }
+        .height(16)
+        .justifyContent(FlexAlign.Center)
+      }
+    }
+    .width(16)
+    .height(16)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  private navLabel(idx: number): string {
+    if (idx === 0) {
+      return '明细';
+    }
+    if (idx === 1) {
+      return '统计';
+    }
+    if (idx === 2) {
+      return '分类';
+    }
+    return '设置';
+  }
+
+  /** 明细页左上角日历图标：简约二维线性（外框 + 顶部横线 + 两个挂钩） */
+  @Builder
+  calendarIconView() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Row() {
+        Row().width(1.4).height(4).backgroundColor($r('app.color.text_primary')).borderRadius(1);
+        Row().width(1.4).height(4).backgroundColor($r('app.color.text_primary')).borderRadius(1);
+      }
+      .width(10)
+      .height(4)
+      .justifyContent(FlexAlign.SpaceBetween)
+      .margin({ bottom: 10 });
+      Column() {
+        Row()
+          .width(11)
+          .height(1.2)
+          .backgroundColor($r('app.color.text_primary'));
+      }
+      .width(14)
+      .height(12)
+      .border({ width: 1.4, color: $r('app.color.text_primary') })
+      .borderRadius(2)
+      .justifyContent(FlexAlign.Center);
+    }
+    .width(14)
+    .height(16)
   }
 
   /** 顶部标题栏：左侧日期可点开选择器，右侧搜索 / 设置 */
@@ -574,9 +860,12 @@ struct Index {
           .fontSize(18)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'));
-        Text('🗓')
-          .fontSize(13)
-          .margin({ left: 6 });
+        Stack() {
+          this.calendarIconView()
+        }
+        .width(14)
+        .height(16)
+        .margin({ left: 6 });
       }
       .layoutWeight(1)
       .height(40)
@@ -586,8 +875,18 @@ struct Index {
       })
 
       Button() {
-        Text(this.searchMode ? '✕' : '🔍')
-          .fontSize(this.searchMode ? 18 : 17);
+        this.collapseIconView()
+      }
+      .type(ButtonType.Circle)
+      .backgroundColor(Color.Transparent)
+      .width(40)
+      .height(40)
+      .onClick(() => {
+        this.isTopCollapsed = !this.isTopCollapsed;
+      })
+
+      Button() {
+        this.searchIconView(this.searchMode)
       }
       .type(ButtonType.Circle)
       .backgroundColor(Color.Transparent)
@@ -602,6 +901,61 @@ struct Index {
     }
     .width('100%')
     .padding({ left: 16, right: 8, top: 16, bottom: 10 })
+  }
+
+  /**
+   * 折叠按钮箭头：展开态 ^（点击可收起），收起态 v（点击可展开）。
+   * 两条旋转横线的左右位置互换即可翻转 chevron 朝向；内部直接读取 @State 保证点击后刷新。
+   */
+  @Builder
+  collapseIconView() {
+    Stack({ alignContent: Alignment.Center }) {
+      // 收起态 v：左上右下线在左、左下右上线在右；展开态 ^ 反之
+      Row().width(9).height(1.8).backgroundColor($r('app.color.text_primary'))
+        .borderRadius(1).rotate({ angle: 45 })
+        .offset({ x: this.isTopCollapsed ? -2 : 2, y: 0 });
+      Row().width(9).height(1.8).backgroundColor($r('app.color.text_primary'))
+        .borderRadius(1).rotate({ angle: -45 })
+        .offset({ x: this.isTopCollapsed ? 2 : -2, y: 0 });
+    }
+    .width(18)
+    .height(18)
+  }
+
+  /** 搜索按钮：放大镜 / 关闭，用基本形状绘制，与导航图标同尺寸 */
+  @Builder
+  searchIconView(active: boolean) {
+    Stack({ alignContent: Alignment.Center }) {
+      if (active) {
+        // 关闭：两条交叉线（再缩小 25%）
+        Row().width(14).height(1.5).backgroundColor($r('app.color.text_primary'))
+          .borderRadius(1).rotate({ angle: 45 });
+        Row().width(14).height(1.5).backgroundColor($r('app.color.text_primary'))
+          .borderRadius(1).rotate({ angle: -45 });
+      } else {
+        // 放大镜：圆环 + 斜柄
+        Row() {
+          Row()
+            .width(10)
+            .height(10)
+            .borderRadius(5)
+            .border({ width: 1.5, color: $r('app.color.text_primary') });
+        }
+        .width(14)
+        .height(14)
+        .justifyContent(FlexAlign.Start)
+        .alignItems(VerticalAlign.Top)
+        Row()
+          .width(6)
+          .height(1.5)
+          .backgroundColor($r('app.color.text_primary'))
+          .borderRadius(1)
+          .rotate({ angle: 45 })
+          .offset({ x: 4, y: 4 });
+      }
+    }
+    .width(16)
+    .height(16)
   }
 
   /** 组合筛选面板：日期范围 + 明细 + 收支类型 + 关键词，可任意叠加 */
@@ -1114,7 +1468,7 @@ struct Index {
     Stack() {
       Column()
         .width('100%')
-        .height(140)
+        .height(196)
         .borderRadius(16)
         .linearGradient({
           direction: GradientDirection.Bottom,
@@ -1122,46 +1476,78 @@ struct Index {
         });
 
       Column() {
-        Text('¥' + this.formatAmount(this.monthlyBalance))
-          .fontSize(36)
+        // 顶部：月份 + 左右切换 + 眼睛（隐藏金额）
+        Row() {
+          Text(this.monthTitle)
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_on_dark'))
+            .layoutWeight(1);
+
+          Button() {
+            Text('‹').fontSize(20).fontColor($r('app.color.text_on_dark'))
+          }
+          .type(ButtonType.Circle)
+          .width(30).height(30)
+          .backgroundColor($r('app.color.divider_on_dark'))
+          .margin({ right: 6 })
+          .onClick(() => { this.changeStatMonth(-1); });
+
+          Button() {
+            Text('›').fontSize(20).fontColor($r('app.color.text_on_dark'))
+          }
+          .type(ButtonType.Circle)
+          .width(30).height(30)
+          .backgroundColor($r('app.color.divider_on_dark'))
+          .margin({ right: 6 })
+          .onClick(() => { this.changeStatMonth(1); });
+
+          Button() {
+            Text(this.hideAmount ? '◉' : '◌').fontSize(16).fontColor($r('app.color.text_on_dark'))
+          }
+          .type(ButtonType.Circle)
+          .width(30).height(30)
+          .backgroundColor($r('app.color.divider_on_dark'))
+          .onClick(() => { this.hideAmount = !this.hideAmount; });
+        }
+        .width('100%')
+        .margin({ bottom: 14 });
+
+        // 中间：结余大字（放大为主视觉，替代原「净支出」）
+        Text('结余')
+          .fontSize(12)
+          .fontColor($r('app.color.text_on_dark_secondary'))
+          .width('100%')
+          .margin({ bottom: 2 });
+        Text(this.hideAmount ? '¥ ****' : '¥' + this.formatAmount(this.animBalance))
+          .fontSize(38)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_on_dark'))
           .fontFamily('HarmonyOS Sans')
-          .margin({ bottom: 12 });
+          .width('100%')
+          .margin({ bottom: 18 });
 
+        // 底部：收入 / 支出 两列（样式保持原样，平分宽度）
         Row() {
           Column() {
-            Text('收入')
-              .fontSize(12)
-              .fontColor($r('app.color.text_on_dark_secondary'))
-              .margin({ bottom: 2 });
-            Text('¥' + this.formatAmount(this.monthlyIncome))
-              .fontSize(18)
-              .fontWeight(FontWeight.Bold)
-              .fontColor($r('app.color.income_green'));
+            Text('收入').fontSize(12).fontColor($r('app.color.text_on_dark_secondary')).margin({ bottom: 3 });
+            Text(this.hideAmount ? '****' : this.formatAmount(this.animIncome))
+              .fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.income_green'));
           }
-          .alignItems(HorizontalAlign.Start);
-
-          Blank();
+          .layoutWeight(1).alignItems(HorizontalAlign.Start);
 
           Column() {
-            Text('支出')
-              .fontSize(12)
-              .fontColor($r('app.color.text_on_dark_secondary'))
-              .margin({ bottom: 2 });
-            Text('¥' + this.formatAmount(this.monthlyExpense))
-              .fontSize(18)
-              .fontWeight(FontWeight.Bold)
-              .fontColor($r('app.color.expense_red'));
+            Text('支出').fontSize(12).fontColor($r('app.color.text_on_dark_secondary')).margin({ bottom: 3 });
+            Text(this.hideAmount ? '****' : this.formatAmount(this.animExpense))
+              .fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.expense_red'));
           }
-          .alignItems(HorizontalAlign.End);
+          .layoutWeight(1).alignItems(HorizontalAlign.Start);
         }
         .width('100%');
       }
       .width('100%')
-      .height(140)
-      .padding({ left: 20, right: 20, top: 20, bottom: 16 })
-      .justifyContent(FlexAlign.Center);
+      .height(196)
+      .padding({ left: 20, right: 20, top: 18, bottom: 16 });
     }
     .width('100%')
     .padding({ left: 16, right: 16, bottom: 12 })
@@ -1189,25 +1575,25 @@ struct Index {
       $r('app.color.category_bg_selected') : $r('app.color.page_background'))
   }
 
-  /** 单条记录行 */
+  /** 单条记录行（字号整体调小一档，列表更紧凑） */
   @Builder
   buildRecordRow(record: Record) {
     Row() {
       Stack() {
         Text(getCategoryIcon(record.category, record.type))
-          .fontSize(22);
+          .fontSize(19);
       }
-      .width(42)
-      .height(42)
-      .borderRadius(21)
+      .width(38)
+      .height(38)
+      .borderRadius(19)
       .backgroundColor(record.type === 'expense' ?
         $r('app.color.category_bg_expense') :
         $r('app.color.category_bg_income'))
-      .margin({ right: 12 });
+      .margin({ right: 10 });
 
       Column() {
         Text(categoryLabel(record.category))
-          .fontSize(16)
+          .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_primary'));
         if (record.note || (record.detail !== undefined && record.detail !== null && record.detail.length > 0)) {
@@ -1215,11 +1601,11 @@ struct Index {
             // 明细在前：带底色胶囊框，用服务端下发的明细色兜底
             if (record.detail !== undefined && record.detail !== null && record.detail.length > 0) {
               Text(record.detail)
-                .fontSize(11)
+                .fontSize(10)
                 .fontColor(this.detailChipColor(record.detail))
                 .backgroundColor($r('app.color.category_bg_selected'))
                 .borderRadius(4)
-                .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+                .padding({ left: 5, right: 5, top: 1, bottom: 1 })
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .flexShrink(0);
@@ -1227,31 +1613,31 @@ struct Index {
             // 备注在后
             if (record.note) {
               Text(record.note)
-                .fontSize(12)
+                .fontSize(11)
                 .fontColor($r('app.color.text_secondary'))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .flexShrink(1)
-                .margin({ left: 6 });
+                .margin({ left: 5 });
             }
           }
           .width('100%')
-          .margin({ top: 3 });
+          .margin({ top: 2 });
         }
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1);
 
       Text(`${record.type === 'expense' ? '-' : '+'}¥${record.amount.toFixed(2)}`)
-        .fontSize(18)
+        .fontSize(16)
         .fontWeight(FontWeight.Bold)
         .fontColor(record.type === 'expense' ?
           $r('app.color.expense_red') :
           $r('app.color.income_green'));
     }
     .width('100%')
-    .height(64)
-    .padding({ left: 16, right: 16 })
+    .height(56)
+    .padding({ left: 14, right: 14 })
     .backgroundColor($r('app.color.card_background'))
     .alignItems(VerticalAlign.Center)
   }
@@ -1441,20 +1827,21 @@ struct MultiSelectDialog {
         Text('取消')
           .fontSize(15)
           .fontColor($r('app.color.text_secondary'))
-          .layoutWeight(1)
+          .width(56)
           .textAlign(TextAlign.Start)
           .onClick(() => { this.controller.close(); });
         Text(this.title)
-          .fontSize(16)
+          .fontSize(15)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
           .layoutWeight(1)
-          .textAlign(TextAlign.Center);
+          .textAlign(TextAlign.Center)
+          .maxLines(1);
         Text('确定')
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.accent_orange'))
-          .layoutWeight(1)
+          .width(56)
           .textAlign(TextAlign.End)
           .onClick(() => {
             this.onConfirm?.(this.picked.slice());

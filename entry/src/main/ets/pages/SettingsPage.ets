@@ -21,6 +21,7 @@ function getModeLabel(mode: string): string {
  * 设置内容组件（嵌入底部 Tab 或独立使用）
  *
  * 提供预算设置、数据导出、深色模式、数据同步等配置入口。
+ * 视觉参考「星辰记账本」：深蓝圆角卡片 + 顶部星光标题 + 带线性图标的分组列表。
  */
 @Component
 export struct SettingsContent {
@@ -29,6 +30,15 @@ export struct SettingsContent {
   @State syncLabel: string = '未配置';
   private themePrefs: ThemePreferences = ThemePreferences.getInstance();
   private budgetPrefs: BudgetPreferences = BudgetPreferences.getInstance();
+
+  // 参考图配色（深蓝卡片，固定值，深浅主题都保持同一质感）
+  private cardBg: string = '#1B2A3D';
+  private rowBg: string = '#243650';
+  private rowDivider: string = '#33465E';
+  private titleColor: string = '#FFFFFF';
+  private subColor: string = '#8FA3BC';
+  private valueColor: string = '#A9BDD4';
+  private iconColor: string = '#7FB0FF';
 
   aboutToAppear(): void {
     this.refreshLabels();
@@ -95,83 +105,201 @@ export struct SettingsContent {
     }
   }
 
+  // ---------------- 线性图标 ----------------
+
+  /** 顶部星光图标（四角星） */
+  @Builder
+  starIcon() {
+    Path()
+      .commands('M 12 2 L 14 10 L 22 12 L 14 14 L 12 22 L 10 14 L 2 12 L 10 10 Z')
+      .fill(this.iconColor)
+      .width(28)
+      .height(28)
+  }
+
+  /** 预算图标（钱包：圆角方框 + 横向开口） */
+  @Builder
+  budgetIcon() {
+    Stack({ alignContent: Alignment.Center }) {
+      Row()
+        .width(13)
+        .height(11)
+        .border({ width: 1.5, color: this.iconColor })
+        .borderRadius(2);
+      Row()
+        .width(4)
+        .height(1.5)
+        .backgroundColor(this.iconColor)
+        .borderRadius(1)
+        .offset({ x: 4, y: 0 });
+    }
+    .width(18)
+    .height(18)
+  }
+
+  /** 导出图标（方框 + 向上箭头） */
+  @Builder
+  exportIcon() {
+    Stack({ alignContent: Alignment.Center }) {
+      Path()
+        .commands('M 3 9 L 3 15 L 15 15 L 15 9')
+        .stroke(this.iconColor)
+        .strokeWidth(1.8)
+        .fill(Color.Transparent);
+      Path()
+        .commands('M 9 11 L 9 3 M 6 6 L 9 3 L 12 6')
+        .stroke(this.iconColor)
+        .strokeWidth(1.8)
+        .fill(Color.Transparent);
+    }
+    .width(18)
+    .height(18)
+    .scale({ x: 1.45, y: 1.45 })
+  }
+
+  /** 同步图标（开口环 + 箭头） */
+  @Builder
+  syncIcon() {
+    Stack({ alignContent: Alignment.Center }) {
+      Path()
+        .commands('M 13 5 A 6 6 0 1 0 14 10')
+        .stroke(this.iconColor)
+        .strokeWidth(1.8)
+        .fill(Color.Transparent);
+      Path()
+        .commands('M 10 2 L 14 3 L 14 7')
+        .stroke(this.iconColor)
+        .strokeWidth(1.8)
+        .fill(Color.Transparent);
+    }
+    .width(18)
+    .height(18)
+    .scale({ x: 1.45, y: 1.45 })
+  }
+
+  /** 深色模式图标（月牙）：两圆叠加，覆盖圆用行背景色挖出弯月，天然居中不跑偏；大小与预算图标一致 */
+  @Builder
+  themeIcon() {
+    Stack({ alignContent: Alignment.Center }) {
+      Row()
+        .width(13)
+        .height(13)
+        .borderRadius(7)
+        .backgroundColor(this.iconColor);
+      Row()
+        .width(11)
+        .height(11)
+        .borderRadius(6)
+        .backgroundColor(this.rowBg)
+        .offset({ x: 3, y: -2 });
+    }
+    .width(18)
+    .height(18)
+  }
+
+  /** 单行设置项：左侧图标 + 标题，右侧状态 + 箭头 */
+  @Builder
+  settingRow(iconIdx: number, label: string, value: string, onClick: () => void) {
+    Row() {
+      Stack() {
+        if (iconIdx === 0) {
+          this.budgetIcon();
+        } else if (iconIdx === 1) {
+          this.exportIcon();
+        } else if (iconIdx === 2) {
+          this.syncIcon();
+        } else {
+          this.themeIcon();
+        }
+      }
+      .width(28)
+      .height(28)
+      .margin({ right: 12 });
+
+      Text(label)
+        .fontSize(15)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.titleColor)
+        .layoutWeight(1);
+
+      Text(value)
+        .fontSize(13)
+        .fontColor(this.valueColor)
+        .margin({ right: 6 });
+
+      Text('›')
+        .fontSize(20)
+        .fontColor(this.subColor);
+    }
+    .width('100%')
+    .height(58)
+    .padding({ left: 16, right: 16 })
+    .backgroundColor(this.rowBg)
+    .onClick(onClick)
+  }
+
   build() {
-    List() {
-      // 预算设置项
-      ListItem() {
-        Row() {
-          Text('每月预算')
-            .fontSize(16)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_primary'));
-          Blank();
-          Text(this.budgetLabel)
-            .fontSize(14)
-            .fontColor(this.budgetLabel === '未设置' ?
-              $r('app.color.text_secondary') : $r('app.color.accent_orange'))
-            .margin({ right: 4 });
-          Text('›').fontSize(18).fontColor($r('app.color.arrow_chevron'));
+    Column() {
+      // 顶部深蓝卡片：星光图标 + 标题 + 副标题
+      Column() {
+        Stack() {
+          Row()
+            .width(56)
+            .height(56)
+            .borderRadius(28)
+            .backgroundColor('#2E4A6B');
+          Stack() {
+            this.starIcon();
+          }
+          .width(28)
+          .height(28);
         }
-        .width('100%')
-        .padding({ left: 16, right: 16, top: 16, bottom: 16 });
-      }
-      .onClick(() => { router.pushUrl({ url: 'pages/BudgetSetPage' }); });
+        .width(56)
+        .height(56)
+        .margin({ bottom: 10 });
 
-      // 数据导出
-      ListItem() {
-        Row() {
-          Text('数据导出')
-            .fontSize(16)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_primary'));
-          Blank();
-          Text('CSV / 图表 ›').fontSize(14).fontColor($r('app.color.text_secondary')).margin({ right: 4 });
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16, top: 16, bottom: 16 });
-      }
-      .onClick(() => { this.showExportSheet(); });
+        Text('星记账')
+          .fontSize(20)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.titleColor);
 
-      // 数据同步设置项
-      ListItem() {
-        Row() {
-          Text('数据同步')
-            .fontSize(16)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_primary'));
-          Blank();
-          Text(this.syncLabel)
-            .fontSize(14)
-            .fontColor(this.syncLabel === '未配置' ?
-              $r('app.color.text_secondary') : $r('app.color.accent_orange'))
-            .margin({ right: 4 });
-          Text('›').fontSize(18).fontColor($r('app.color.arrow_chevron'));
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16, top: 16, bottom: 16 });
+        Text('让每一笔收支都清晰可见')
+          .fontSize(12)
+          .fontColor(this.subColor)
+          .margin({ top: 5 });
       }
-      .onClick(() => { router.pushUrl({ url: 'pages/SyncSettingsPage' }); });
+      .width('100%')
+      .padding({ top: 28, bottom: 22 })
+      .backgroundColor(this.cardBg)
+      .borderRadius({ topLeft: 18, topRight: 18 })
 
-      // 深色模式设置项
-      ListItem() {
-        Row() {
-          Text('深色模式')
-            .fontSize(16)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_primary'));
-          Blank();
-          Text(this.colorModeLabel).fontSize(14).fontColor($r('app.color.text_secondary')).margin({ right: 4 });
-          Text('›').fontSize(18).fontColor($r('app.color.arrow_chevron'));
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16, top: 16, bottom: 16 });
+      // 分组列表：4 行设置项
+      Column() {
+        this.settingRow(0, '每月预算', this.budgetLabel, () => {
+          router.pushUrl({ url: 'pages/BudgetSetPage' });
+        });
+        Divider().color(this.rowDivider).strokeWidth(0.5);
+        this.settingRow(1, '数据导出', 'CSV / 图表', () => {
+          this.showExportSheet();
+        });
+        Divider().color(this.rowDivider).strokeWidth(0.5);
+        this.settingRow(2, '数据同步', this.syncLabel, () => {
+          router.pushUrl({ url: 'pages/SyncSettingsPage' });
+        });
+        Divider().color(this.rowDivider).strokeWidth(0.5);
+        this.settingRow(3, '深色模式', this.colorModeLabel, () => {
+          router.pushUrl({ url: 'pages/DarkModePage' });
+        });
       }
-      .onClick(() => { router.pushUrl({ url: 'pages/DarkModePage' }); });
+      .width('100%')
+      .backgroundColor(this.cardBg)
+      .borderRadius({ bottomLeft: 18, bottomRight: 18 })
+      .padding({ bottom: 8 })
     }
     .width('100%')
     .height('100%')
-    .backgroundColor($r('app.color.card_background'))
-    .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 16 });
+    .padding({ left: 16, right: 16, top: 20, bottom: 16 })
+    .backgroundColor($r('app.color.page_background'))
   }
 }
 
