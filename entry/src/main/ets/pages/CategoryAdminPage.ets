@@ -508,16 +508,6 @@ export struct CategoryAdminContent {
     this.openForm(AdminFormMode.CreateDetail, '', this.flagWord(), projectName, undefined);
   }
 
-  /** 顶部「＋ 明细」：不预选项目，必须在下拉里选一个 */
-  private newDetailTop(): void {
-    if (this.allProjects.length === 0) {
-      this.toast('还没有项目，请先新建项目');
-      return;
-    }
-    this.editingId = 0;
-    this.openForm(AdminFormMode.CreateDetail, '', this.flagWord(), '', undefined);
-  }
-
   private editDetail(d: AdminDetail, p: AdminProject): void {
     this.editingId = d.id;
     this.openForm(AdminFormMode.EditDetail, d.name, p.flag, p.name, (): void => {
@@ -701,7 +691,7 @@ export struct CategoryAdminContent {
       Blank();
 
       Row() {
-        Text('＋ 明细')
+        Text('＋ 项目')
           .fontSize(13)
           .fontColor($r('app.color.accent_orange'));
       }
@@ -710,7 +700,7 @@ export struct CategoryAdminContent {
       .backgroundColor($r('app.color.category_bg_selected'))
       .margin({ right: 8 })
       .onClick(() => {
-        this.newDetailTop();
+        this.newProject();
       });
 
       Button() {
@@ -779,7 +769,7 @@ export struct CategoryAdminContent {
         .fontSize(14)
         .fontColor($r('app.color.text_secondary'))
         .margin({ top: 10 });
-      Text('点下方「＋ 新建项目」添加')
+      Text('点右上角「＋ 项目」添加')
         .fontSize(12)
         .fontColor($r('app.color.text_light'))
         .margin({ top: 6 });
@@ -909,7 +899,7 @@ export struct CategoryAdminContent {
             .fontSize(12)
             .fontColor($r('app.color.text_secondary'));
           Blank();
-          Text('点项目展开 · 点明细编辑')
+          Text('点项目展开 · 在项目里加明细')
             .fontSize(11)
             .fontColor($r('app.color.text_light'));
         }
@@ -931,8 +921,7 @@ export struct CategoryAdminContent {
                   `${p.id}_${this.version}_${this.expandedId === p.id ? 'open' : 'close'}_${p.flag}_${p.name}_${p.details.length}_${p.color}`);
             }
             .width('100%')
-            // 给底部悬浮按钮让位
-            .padding({ bottom: 84 });
+            .padding({ bottom: 12 });
           }
           .layoutWeight(1)
           .width('100%')
@@ -941,20 +930,6 @@ export struct CategoryAdminContent {
       }
       .width('100%')
       .height('100%');
-
-      Button('＋ 新建项目')
-        .fontSize(15)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.text_on_dark'))
-        .backgroundColor($r('app.color.dark_card_background'))
-        .height(46)
-        .padding({ left: 24, right: 24 })
-        .borderRadius(23)
-        .shadow({ radius: 12, color: $r('app.color.shadow_color'), offsetY: 4 })
-        .margin({ bottom: 18 })
-        .onClick(() => {
-          this.newProject();
-        });
     }
     .width('100%')
     .height('100%')
