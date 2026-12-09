@@ -92,6 +92,8 @@ struct Index {
   @State isRefreshing: boolean = false;
   @State isEmpty: boolean = false;
   @State currentTabIndex: number = 0;
+  /** 切到设置页时递增，驱动内嵌设置组件刷新同步状态等标签 */
+  @State settingsRefreshTick: number = 0;
   /** 导航点击沉浸光感：涟漪所在项 / 缩放 / 透明度 */
   @State navRippleIdx: number = -1;
   @State navRippleScale: number = 1;
@@ -620,7 +622,7 @@ struct Index {
 
       // Tab 3: 设置
       TabContent() {
-        SettingsContent()
+        SettingsContent({ refreshTick: this.settingsRefreshTick })
       }
       .tabBar('⚙️ 设置')
     }
@@ -637,6 +639,10 @@ struct Index {
           this.animateCardNumbers();
           this.rebuildProjectOptions();
           this.rebuildDetailOptions();
+        }
+        // 切到设置页时刷新标签（同步状态等），避免内嵌组件读到初始化前的空值
+        if (index === 3) {
+          this.settingsRefreshTick++;
         }
       })
 

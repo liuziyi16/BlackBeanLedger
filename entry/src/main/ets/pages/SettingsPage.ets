@@ -28,6 +28,8 @@ export struct SettingsContent {
   @State colorModeLabel: string = '跟随系统';
   @State budgetLabel: string = '未设置';
   @State syncLabel: string = '未配置';
+  // 内嵌 Tab 组件无 onPageShow，由 Index 切到设置页时递增此值触发刷新
+  @Prop @Watch('onRefreshTickChanged') refreshTick: number = 0;
   private themePrefs: ThemePreferences = ThemePreferences.getInstance();
   private budgetPrefs: BudgetPreferences = BudgetPreferences.getInstance();
 
@@ -48,6 +50,10 @@ export struct SettingsContent {
     this.refreshLabels();
   }
 
+  onRefreshTickChanged(): void {
+    this.refreshLabels();
+  }
+
   private refreshLabels(): void {
     this.colorModeLabel = getModeLabel(this.themePrefs.getColorModeSync());
     const budget: number = this.budgetPrefs.getBudgetSync();
@@ -55,14 +61,26 @@ export struct SettingsContent {
     this.refreshSyncLabel();
   }
 
+  private syncRetryCount: number = 0;
+
   private async refreshSyncLabel(): Promise<void> {
     const cfg: SyncConfig = SyncConfig.getInstance();
-    if (!cfg.isReady()) {
-      this.syncLabel = '未配置';
+    // 内嵌 Tab 组件拿不到可靠的 UIAbilityContext，不能自己 init。
+    // 配置由 EntryAbility 异步初始化；这里轮询等待其完成（最多 ~3s）。
+    if (!cfg.isInitialized() || !cfg.isReady()) {
+      if (this.syncRetryCount < 15) {
+        this.syncRetryCount++;
+        setTimeout((): void => {
+          this.refreshSyncLabel();
+        }, 200);
+      } else {
+        this.syncLabel = '未配置';
+      }
       return;
     }
+    this.syncRetryCount = 0;
     const lastAt: number = await cfg.getLastSyncAt();
-    this.syncLabel = lastAt > 0 ? '已开启' : '待首次同步';
+    this.syncLabel = lastAt > 0 ? '已开启' : '已配置·待同步';
   }
 
   /** 弹出导出格式选择 */
@@ -200,9 +218,24 @@ export struct SettingsContent {
     .height(18)
   }
 
+  /**
+   * 右侧状态文字：必须直接读 @State，不能经 @Builder 按值传参，
+   * 否则状态变化后这里不刷新（ArkUI @Builder 参数按值传递的已知行为）。
+   */
+  private rowValue(key: number): string {
+    if (key === 0) {
+      return this.budgetLabel;
+    } else if (key === 2) {
+      return this.syncLabel;
+    } else if (key === 3) {
+      return this.colorModeLabel;
+    }
+    return 'CSV / 图表';
+  }
+
   /** 单行设置项：左侧图标 + 标题，右侧状态 + 箭头 */
   @Builder
-  settingRow(iconIdx: number, label: string, value: string, onClick: () => void) {
+  settingRow(iconIdx: number, label: string, valueKey: number, onClick: () => void) {
     Row() {
       Stack() {
         if (iconIdx === 0) {
@@ -225,7 +258,7 @@ export struct SettingsContent {
         .fontColor(this.titleColor)
         .layoutWeight(1);
 
-      Text(value)
+      Text(this.rowValue(valueKey))
         .fontSize(13)
         .fontColor(this.valueColor)
         .margin({ right: 6 });
@@ -274,19 +307,19 @@ export struct SettingsContent {
 
       // 分组列表：4 行设置项
       Column() {
-        this.settingRow(0, '每月预算', this.budgetLabel, () => {
+        this.settingRow(0, '每月预算', 0, () => {
           router.pushUrl({ url: 'pages/BudgetSetPage' });
         });
         Divider().color(this.rowDivider).strokeWidth(0.5);
-        this.settingRow(1, '数据导出', 'CSV / 图表', () => {
+        this.settingRow(1, '数据导出', 1, () => {
           this.showExportSheet();
         });
         Divider().color(this.rowDivider).strokeWidth(0.5);
-        this.settingRow(2, '数据同步', this.syncLabel, () => {
+        this.settingRow(2, '数据同步', 2, () => {
           router.pushUrl({ url: 'pages/SyncSettingsPage' });
         });
         Divider().color(this.rowDivider).strokeWidth(0.5);
-        this.settingRow(3, '深色模式', this.colorModeLabel, () => {
+        this.settingRow(3, '深色模式', 3, () => {
           router.pushUrl({ url: 'pages/DarkModePage' });
         });
       }

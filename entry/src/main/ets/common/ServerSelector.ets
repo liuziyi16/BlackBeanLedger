@@ -1,0 +1,210 @@
+import { SyncConfig, ServerEntry } from './SyncConfig';
+import { NocoClient } from './NocoClient';
+
+/** 单台服务器的探活结果 */
+export interface ProbeResult {
+  index: number;
+  ok: boolean;
+  latency: number;
+  isLan: boolean;
+  alias: string;
+  url: string;
+}
+
+/**
+ * 服务器选路服务
+ *
+ * - 自动识别局域网地址（SyncConfig.detectLan）
+ * - 定时探活测延迟（默认 60s 一轮），同步前对最优候选复测
+ * - 选路策略：局域网优先，其次延迟低；探活失败的排到最后
+ * - 故障切换：请求失败时把当前服务器临时降权，下次选路自动换一台
+ */
+export class ServerSelector {
+  private static instance: ServerSelector | null = null;
+  private config: SyncConfig = SyncConfig.getInstance();
+  private results: Map<number, ProbeResult> = new Map<number, ProbeResult>();
+  private probeTimer: number = -1;
+  private probing: boolean = false;
+  /** 临时失败次数：索引 -> 连续失败数，用于降权 */
+  private failCount: Map<number, number> = new Map<number, number>();
+  private static readonly PROBE_INTERVAL_MS: number = 60 * 1000;
+
+  private constructor() {
+  }
+
+  static getInstance(): ServerSelector {
+    if (!ServerSelector.instance) {
+      ServerSelector.instance = new ServerSelector();
+    }
+    return ServerSelector.instance;
+  }
+
+  /** 启动定时探活（EntryAbility 初始化后调用一次，重复调用安全） */
+  start(): void {
+    if (this.probeTimer >= 0) {
+      return;
+    }
+    this.probeAll();
+    this.probeTimer = setInterval((): void => {
+      this.probeAll();
+    }, ServerSelector.PROBE_INTERVAL_MS);
+  }
+
+  stop(): void {
+    if (this.probeTimer >= 0) {
+      clearInterval(this.probeTimer);
+      this.probeTimer = -1;
+    }
+  }
+
+  /** 探活全部服务器（后台执行，不阻塞调用方） */
+  async probeAll(): Promise<ProbeResult[]> {
+    if (this.probing) {
+      return this.snapshot();
+    }
+    this.probing = true;
+    const servers: ServerEntry[] = this.config.getServers();
+    const tasks: Promise<ProbeResult>[] = [];
+    for (let i: number = 0; i < servers.length; i++) {
+      tasks.push(this.probeOne(i, servers[i]));
+    }
+    try {
+      await Promise.all(tasks);
+    } catch (e) {
+      // 单台失败已在 probeOne 内消化
+    } finally {
+      this.probing = false;
+    }
+    return this.snapshot();
+  }
+
+  /** 探活单台：用轻量 /sync/rev 接口测往返耗时 */
+  private async probeOne(index: number, server: ServerEntry): Promise<ProbeResult> {
+    const start: number = Date.now();
+    let ok: boolean = false;
+    if (server.url.length > 0 && server.key.length > 0) {
+      try {
+        const client: NocoClient = new NocoClient(server.url, server.key);
+        const rev = await client.rev();
+        ok = rev.ok;
+      } catch (e) {
+        ok = false;
+      }
+    }
+    const latency: number = Date.now() - start;
+    const result: ProbeResult = {
+      index: index,
+      ok: ok,
+      latency: latency,
+      isLan: server.isLan,
+      alias: server.alias,
+      url: server.url
+    };
+    this.results.set(index, result);
+    if (ok) {
+      this.failCount.delete(index);
+    }
+    return result;
+  }
+
+  /** 同步前选路：优先复测一次最优候选，失败则按排序换下一台 */
+  async selectBest(): Promise<number> {
+    const servers: ServerEntry[] = this.config.getServers();
+    if (servers.length === 0) {
+      return -1;
+    }
+    // 先按当前探活结果排序
+    let ordered: number[] = this.rankIndexes(servers);
+    // 复测排在首位（最快）的候选，确认仍可用
+    if (ordered.length > 0) {
+      const top: number = ordered[0];
+      await this.probeOne(top, servers[top]);
+      ordered = this.rankIndexes(servers);
+    }
+    const chosen: number = ordered.length > 0 ? ordered[0] : 0;
+    this.config.setActiveIndex(chosen);
+    return chosen;
+  }
+
+  /** 排序：可用优先 -> 局域网优先 -> 延迟低优先 -> 失败次数少优先 */
+  private rankIndexes(servers: ServerEntry[]): number[] {
+    const indexes: number[] = [];
+    for (let i: number = 0; i < servers.length; i++) {
+      if (servers[i].url.length > 0 && servers[i].key.length > 0) {
+        indexes.push(i);
+      }
+    }
+    const self = this;
+    indexes.sort((a: number, b: number): number => {
+      const ra: ProbeResult | undefined = self.results.get(a);
+      const rb: ProbeResult | undefined = self.results.get(b);
+      const oka: boolean = ra !== undefined && ra.ok;
+      const okb: boolean = rb !== undefined && rb.ok;
+      // 探活结果缺失时保守视为可用（首次还没探活完也要能同步）
+      const knownA: boolean = ra !== undefined;
+      const knownB: boolean = rb !== undefined;
+      if (knownA && knownB && oka !== okb) {
+        return oka ? -1 : 1;
+      }
+      // 局域网优先
+      if (servers[a].isLan !== servers[b].isLan) {
+        return servers[a].isLan ? -1 : 1;
+      }
+      // 连续失败少优先
+      const fa: number = self.failCount.get(a) ?? 0;
+      const fb: number = self.failCount.get(b) ?? 0;
+      if (fa !== fb) {
+        return fa - fb;
+      }
+      // 延迟低优先
+      const la: number = ra !== undefined ? ra.latency : Number.MAX_SAFE_INTEGER;
+      const lb: number = rb !== undefined ? rb.latency : Number.MAX_SAFE_INTEGER;
+      return la - lb;
+    });
+    return indexes;
+  }
+
+  /** 同步/请求失败时调用：给当前服务器降权，下次选路会换一台 */
+  reportFailure(): void {
+    const idx: number = this.config.getActiveIndex();
+    const n: number = (this.failCount.get(idx) ?? 0) + 1;
+    this.failCount.set(idx, n);
+    const r: ProbeResult | undefined = this.results.get(idx);
+    if (r !== undefined) {
+      r.ok = false;
+    }
+  }
+
+  /** 当前各服务器探活状态（设置页展示用） */
+  snapshot(): ProbeResult[] {
+    const servers: ServerEntry[] = this.config.getServers();
+    const list: ProbeResult[] = [];
+    for (let i: number = 0; i < servers.length; i++) {
+      const r: ProbeResult | undefined = this.results.get(i);
+      if (r !== undefined) {
+        list.push(r);
+      } else {
+        list.push({
+          index: i, ok: false, latency: -1,
+          isLan: servers[i].isLan, alias: servers[i].alias, url: servers[i].url
+        });
+      }
+    }
+    return list;
+  }
+
+  /** 手动探活一台，返回耗时与结果（设置页"测试"按钮用） */
+  async probeServer(index: number): Promise<ProbeResult | null> {
+    const servers: ServerEntry[] = this.config.getServers();
+    if (index < 0 || index >= servers.length) {
+      return null;
+    }
+    return await this.probeOne(index, servers[index]);
+  }
+
+  /** 当前正在使用的服务器探活结果 */
+  getActiveResult(): ProbeResult | null {
+    const idx: number = this.config.getActiveIndex();
+    return this.results.get(idx) ?? null;
+  }
+}

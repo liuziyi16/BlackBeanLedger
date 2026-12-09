@@ -5,6 +5,7 @@ import { RecordDatabase } from '../database/RecordDatabase';
 import { ThemePreferences } from '../utils/ThemePreferences';
 import { BudgetPreferences } from '../utils/BudgetPreferences';
 import { SyncConfig } from '../common/SyncConfig';
+import { ServerSelector } from '../common/ServerSelector';
 import { CategoryStore } from '../common/CategoryStore';
 import { SyncService, SyncResult } from '../common/SyncService';
 
@@ -82,6 +83,10 @@ export default class EntryAbility extends UIAbility {
       hilog.error(DOMAIN, 'testTag', 'CategoryStore 初始化失败: %{public}s', err.message);
     });
     cfg.init(this.context).then(() => {
+      // 有配置服务器就启动定时探活（局域网优先选路 & 故障切换用）
+      if (cfg.isReady()) {
+        ServerSelector.getInstance().start();
+      }
       if (!cfg.isAutoSync() || !cfg.isReady()) {
         hilog.info(DOMAIN, 'testTag', '自动同步未开启或未配置，跳过');
         return;

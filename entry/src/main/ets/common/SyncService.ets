@@ -4,6 +4,7 @@ import { InsertRecord, Record, PendingDelete } from '../model/RecordModel';
 import { SyncConfig } from './SyncConfig';
 import { NocoClient, ListResult, PushItem, PushResult, RemoteRecord, PushItemResult, CatsDetail, RevInfo } from './NocoClient';
 import { CategoryStore } from './CategoryStore';
+import { ServerSelector } from './ServerSelector';
 import { normalizeCategory } from '../constants/CategoryConstants';
 
 /** 一次同步的结果 */
@@ -27,6 +28,7 @@ export class SyncService {
   private static instance: SyncService | null = null;
   private db: RecordDatabase = RecordDatabase.getInstance();
   private config: SyncConfig = SyncConfig.getInstance();
+  private selector: ServerSelector = ServerSelector.getInstance();
   private categoryStore: CategoryStore = CategoryStore.getInstance();
   private running: boolean = false;
 
@@ -42,6 +44,11 @@ export class SyncService {
 
   isRunning(): boolean {
     return this.running;
+  }
+
+  /** 暴露选路服务给设置页（探活状态展示 / 手动测试 / 主动选路） */
+  getSelector(): ServerSelector {
+    return this.selector;
   }
 
   /** 按月份键 'YYYY-MM' 取上月 */
@@ -71,6 +78,8 @@ export class SyncService {
       return { ok: false, pushed: 0, pulled: 0, skipped: 0, message: '请先在设置里填写服务器地址和 API Key' };
     }
     this.running = true;
+    // 选路：同步前复测最优候选，局域网优先 + 延迟低；结果写入 config 供下面所有 client 使用
+    await this.selector.selectBest();
     const client: NocoClient = new NocoClient(this.config.getServerUrl(), this.config.getApiKey());
     let pushed: number = 0;
     let pulled: number = 0;
@@ -179,6 +188,8 @@ export class SyncService {
       return { ok: ok, pushed: pushed, pulled: pulled, skipped: skipped, message: msg };
     } catch (e) {
       const err = e as Error;
+      // 当前服务器请求失败，降权；下次同步选路会自动换一台
+      this.selector.reportFailure();
       const msg: string = `同步失败：${err.message}`;
       await this.config.recordSync(false, msg);
       console.error(`SyncService: ${msg}`);

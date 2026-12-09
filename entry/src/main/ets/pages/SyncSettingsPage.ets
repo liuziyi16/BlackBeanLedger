@@ -1,26 +1,31 @@
 import { router, promptAction } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { RecordDatabase } from '../database/RecordDatabase';
-import { SyncConfig } from '../common/SyncConfig';
+import { SyncConfig, ServerEntry } from '../common/SyncConfig';
 import { SyncService, SyncResult } from '../common/SyncService';
+import { ServerSelector, ProbeResult } from '../common/ServerSelector';
 
 /**
  * 数据同步设置页
  *
- * 服务器地址和 API Key 都运行时配置，换服务器不用重新编译。
+ * 支持多台服务器：局域网优先 + 延迟低优先，定时探活 + 故障自动切换。
  */
 @Entry
 @Component
 struct SyncSettingsPage {
-  @State serverUrl: string = '';
-  @State serverKey: string = '';
+  @State servers: ServerEntry[] = [];
+  @State probes: ProbeResult[] = [];
+  @State activeIndex: number = 0;
   @State autoSync: boolean = true;
   @State statusText: string = '未同步';
   @State dirtyCount: number = 0;
   @State busy: boolean = false;
+  @State probing: boolean = false;
+  @State version: number = 0;
 
   private config: SyncConfig = SyncConfig.getInstance();
   private syncService: SyncService = SyncService.getInstance();
+  private selector: ServerSelector = ServerSelector.getInstance();
   private db: RecordDatabase = RecordDatabase.getInstance();
 
   aboutToAppear(): void {
@@ -34,8 +39,14 @@ struct SyncSettingsPage {
   private async loadAll(): Promise<void> {
     const ctx = getContext(this) as common.UIAbilityContext;
     await this.config.init(ctx);
-    this.serverUrl = this.config.getServerUrl();
-    this.serverKey = this.config.getApiKey();
+    // 复制一份，避免直接改到 config 内部数组
+    this.servers = this.config.getServers().map((s: ServerEntry): ServerEntry => ({
+      url: s.url, key: s.key, alias: s.alias, isLan: s.isLan
+    }));
+    if (this.servers.length === 0) {
+      this.servers = [{ url: '', key: '', alias: '', isLan: false }];
+    }
+    this.activeIndex = this.config.getActiveIndex();
     this.autoSync = this.config.isAutoSync();
     const lastAt: number = await this.config.getLastSyncAt();
     const lastMsg: string = await this.config.getLastSyncMsg();
@@ -48,10 +59,91 @@ struct SyncSettingsPage {
       this.statusText = '尚未同步过';
     }
     this.dirtyCount = await this.db.countDirty();
+    this.refreshProbes();
+  }
+
+  private refreshProbes(): void {
+    this.probes = this.selector.snapshot();
+    this.version++;
   }
 
   private async saveConfig(): Promise<void> {
-    await this.config.save(this.serverUrl, this.serverKey, this.autoSync);
+    await this.config.saveServers(this.servers, this.autoSync);
+  }
+
+  /** 探活所有服务器 */
+  private async onProbeAll(): Promise<void> {
+    if (this.probing || this.busy) {
+      return;
+    }
+    await this.saveConfig();
+    this.probing = true;
+    await this.selector.probeAll();
+    this.refreshProbes();
+    this.probing = false;
+  }
+
+  private async onSelectServer(index: number): Promise<void> {
+    this.config.setActiveIndex(index);
+    this.activeIndex = index;
+    await this.config.saveServers(this.servers, this.autoSync);
+    promptAction.showToast({ message: '已切换服务器', duration: 1500 });
+  }
+
+  private updateServer(index: number, field: string, value: string): void {
+    if (index < 0 || index >= this.servers.length) {
+      return;
+    }
+    const copy: ServerEntry[] = this.servers.map((s: ServerEntry): ServerEntry => ({
+      url: s.url, key: s.key, alias: s.alias, isLan: s.isLan
+    }));
+    if (field === 'url') {
+      copy[index].url = value;
+      copy[index].isLan = SyncConfig.detectLan(value);
+    } else if (field === 'key') {
+      copy[index].key = value;
+    } else if (field === 'alias') {
+      copy[index].alias = value;
+    }
+    this.servers = copy;
+    this.version++;
+  }
+
+  private async onAddServer(): Promise<void> {
+    const copy: ServerEntry[] = this.servers.map((s: ServerEntry): ServerEntry => ({
+      url: s.url, key: s.key, alias: s.alias, isLan: s.isLan
+    }));
+    copy.push({ url: '', key: '', alias: '', isLan: false });
+    this.servers = copy;
+    this.version++;
+    await this.saveConfig();
+  }
+
+  private async onRemoveServer(index: number): Promise<void> {
+    if (this.servers.length <= 1) {
+      promptAction.showToast({ message: '至少保留一台服务器', duration: 1500 });
+      return;
+    }
+    const copy: ServerEntry[] = this.servers.filter((_s: ServerEntry, i: number): boolean => i !== index);
+    this.servers = copy;
+    if (this.activeIndex >= copy.length) {
+      this.activeIndex = 0;
+    }
+    this.config.setActiveIndex(this.activeIndex);
+    this.version++;
+    await this.saveConfig();
+    this.refreshProbes();
+  }
+
+  private probeLabel(index: number): string {
+    if (index < 0 || index >= this.probes.length) {
+      return '未探活';
+    }
+    const p: ProbeResult = this.probes[index];
+    if (!p.ok) {
+      return p.latency >= 0 ? `失败 ${p.latency}ms` : '未探活';
+    }
+    return `${p.latency}ms`;
   }
 
   private async onTest(): Promise<void> {
@@ -92,6 +184,90 @@ struct SyncSettingsPage {
     }
   }
 
+  /** 单台服务器卡片 */
+  @Builder
+  serverCard(index: number) {
+    Column({ space: 10 }) {
+      Row() {
+        Text(`服务器 ${index + 1}`)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'));
+        if (this.servers[index].isLan) {
+          Text('局域网')
+            .fontSize(10)
+            .fontColor('#FFFFFF')
+            .backgroundColor('#2E7D32')
+            .borderRadius(4)
+            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+            .margin({ left: 8 });
+        }
+        Blank();
+        if (index === this.activeIndex) {
+          Text('使用中')
+            .fontSize(11)
+            .fontColor($r('app.color.accent_orange'));
+        } else {
+          Text('设为当前')
+            .fontSize(11)
+            .fontColor($r('app.color.text_secondary'))
+            .onClick(() => { this.onSelectServer(index); });
+        }
+        Text('删除')
+          .fontSize(11)
+          .fontColor($r('app.color.expense_red'))
+          .margin({ left: 12 })
+          .onClick(() => { this.onRemoveServer(index); });
+      }
+      .width('100%');
+
+      TextInput({ text: this.servers[index].url, placeholder: 'https://192.168.1.10:3000 或域名' })
+        .type(InputType.Normal)
+        .fontSize(14)
+        .height(42)
+        .onChange((v: string) => { this.updateServer(index, 'url', v); });
+
+      TextInput({ text: this.servers[index].key, placeholder: 'API Key' })
+        .type(InputType.Password)
+        .fontSize(14)
+        .height(42)
+        .onChange((v: string) => { this.updateServer(index, 'key', v); });
+
+      TextInput({ text: this.servers[index].alias, placeholder: '备注名（可选，如「家里」）' })
+        .type(InputType.Normal)
+        .fontSize(14)
+        .height(42)
+        .onChange((v: string) => { this.updateServer(index, 'alias', v); });
+
+      Row() {
+        Text('探活：' + this.probeLabel(index))
+          .fontSize(12)
+          .fontColor(index >= 0 && index < this.probes.length && this.probes[index].ok
+            ? $r('app.color.income_green') : $r('app.color.text_secondary'));
+        Blank();
+        Text('测试这台')
+          .fontSize(12)
+          .fontColor($r('app.color.accent_orange'))
+          .onClick(async () => {
+            await this.saveConfig();
+            const r: ProbeResult | null = await this.selector.probeServer(index);
+            if (r !== null) {
+              promptAction.showToast({
+                message: r.ok ? `可用，延迟 ${r.latency}ms` : `不可用（${r.latency}ms）`,
+                duration: 2000
+              });
+            }
+            this.refreshProbes();
+          });
+      }
+      .width('100%');
+    }
+    .width('100%')
+    .padding(14)
+    .backgroundColor($r('app.color.card_background'))
+    .borderRadius(12);
+  }
+
   build() {
     Column() {
       // 顶部栏
@@ -124,11 +300,11 @@ struct SyncSettingsPage {
         Column({ space: 12 }) {
           // 说明
           Column({ space: 6 }) {
-            Text('本地优先，联网后自动推拉')
+            Text('多服务器 · 自动选路')
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.text_primary'));
-            Text('记账先写本机，断网也能用；有网时把改动推到服务端，\n并把服务端的新记录拉回来。')
+            Text('可添加多台服务器。局域网地址自动识别、优先使用；\n定时探活测延迟，快的优先，故障时自动切换。')
               .fontSize(12)
               .fontColor($r('app.color.text_secondary'))
               .lineHeight(18);
@@ -139,47 +315,25 @@ struct SyncSettingsPage {
           .backgroundColor($r('app.color.card_background'))
           .borderRadius(12);
 
-          // 服务器地址
-          Column({ space: 8 }) {
-            Text('服务器地址')
+          // 服务器列表
+          ForEach(this.servers, (s: ServerEntry, index: number) => {
+            this.serverCard(index);
+          }, (s: ServerEntry, index: number) => `server_${index}_${this.version}`);
+
+          // 添加服务器
+          Row() {
+            Text('＋ 添加服务器')
               .fontSize(14)
-              .fontColor($r('app.color.text_secondary'))
-              .width('100%')
-              .textAlign(TextAlign.Start);
-            TextInput({ text: this.serverUrl, placeholder: 'https://tab.lzylj.kdns.fr' })
-              .type(InputType.Normal)
-              .fontSize(15)
-              .height(46)
-              .onChange((v: string) => {
-                this.serverUrl = v;
-              });
+              .fontColor($r('app.color.accent_orange'));
           }
           .width('100%')
-          .padding(16)
+          .height(44)
+          .justifyContent(FlexAlign.Center)
           .backgroundColor($r('app.color.card_background'))
-          .borderRadius(12);
+          .borderRadius(12)
+          .onClick(() => { this.onAddServer(); });
 
-          // API Key
-          Column({ space: 8 }) {
-            Text('API Key')
-              .fontSize(14)
-              .fontColor($r('app.color.text_secondary'))
-              .width('100%')
-              .textAlign(TextAlign.Start);
-            TextInput({ text: this.serverKey, placeholder: '服务端配置里的 key' })
-              .type(InputType.Password)
-              .fontSize(15)
-              .height(46)
-              .onChange((v: string) => {
-                this.serverKey = v;
-              });
-          }
-          .width('100%')
-          .padding(16)
-          .backgroundColor($r('app.color.card_background'))
-          .borderRadius(12);
-
-          // 开关 + 状态
+          // 自动同步 + 待同步
           Column() {
             Row() {
               Text('自动同步')
@@ -234,29 +388,25 @@ struct SyncSettingsPage {
 
           // 按钮
           Row({ space: 12 }) {
-            Button(this.busy ? '处理中…' : '测试连接')
+            Button(this.probing ? '探活中…' : '重新探活')
               .layoutWeight(1)
               .height(46)
               .backgroundColor($r('app.color.card_background'))
               .fontColor($r('app.color.text_primary'))
-              .enabled(!this.busy)
-              .onClick(() => {
-                this.onTest();
-              });
+              .enabled(!this.probing && !this.busy)
+              .onClick(() => { this.onProbeAll(); });
 
             Button(this.busy ? '处理中…' : '立即同步')
               .layoutWeight(1)
               .height(46)
               .backgroundColor($r('app.color.accent_orange'))
               .enabled(!this.busy)
-              .onClick(() => {
-                this.onSyncNow();
-              });
+              .onClick(() => { this.onSyncNow(); });
           }
           .width('100%')
           .margin({ top: 4 });
 
-          Text('提示：服务端就是 NocoDB 旁路服务（/add 那个），\n地址填它前面那段域名，Key 填服务端配置里的 API Key。')
+          Text('提示：地址填旁路服务域名（不带 /add 后缀），Key 填服务端 API Key。\n局域网地址（192.168/10/172.16-31）会自动识别并优先使用。')
             .fontSize(11)
             .fontColor($r('app.color.text_secondary'))
             .lineHeight(17)
