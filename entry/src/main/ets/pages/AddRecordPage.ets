@@ -220,6 +220,7 @@ export struct AddRecordContent {
       primaryButton: {
         value: '放弃',
         fontColor: $r('app.color.expense_red'),
+        backgroundColor: $r('app.color.category_bg_expense'),
         action: () => {
           this.onCancel?.();
         }
@@ -457,6 +458,7 @@ export struct AddRecordContent {
               primaryButton: {
                 value: '继续',
                 fontColor: $r('app.color.expense_red'),
+                backgroundColor: $r('app.color.category_bg_expense'),
                 action: () => {
                   this.performSave(amount);
                 }
@@ -743,8 +745,7 @@ export struct AddRecordContent {
             .fontColor($r('app.color.text_medium'))
             .backgroundColor($r('app.color.card_background'))
             .layoutWeight(1)
-            .height(54)
-            .borderRadius(27)
+            .height(52)
             .margin({ right: 10 })
             .attributeModifier(new GlassGhost())
             .onClick(() => { this.onCancelTap(); });
@@ -755,8 +756,7 @@ export struct AddRecordContent {
             .fontColor(Color.White)
             .backgroundColor($r('app.color.accent_orange'))
             .layoutWeight(2)
-            .height(54)
-            .borderRadius(27)
+            .height(52)
             .attributeModifier(new GlassPrimary())
             .onClick(() => { this.saveRecord(); });
         }

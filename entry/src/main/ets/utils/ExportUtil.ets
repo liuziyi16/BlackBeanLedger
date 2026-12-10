@@ -68,7 +68,8 @@ export class ExportUtil {
           fileIo.unlinkSync(tmpPath);
         } catch (ignored) {
         }
-        throw e;
+        // ArkTS 要求具名 Error 重抛，不能直接 throw e（API 20 编译错误，v2 合并时已修过同类问题）
+        throw new Error(`导出写临时文件失败: ${String(e)}`);
       } finally {
         fileIo.closeSync(tmpFile);
       }

@@ -221,7 +221,8 @@ struct ExportChartPage {
             .fontColor(this.chartItems.length > 0 ? $r('app.color.accent_blue') : $r('app.color.text_light'));
         }
         .backgroundColor(Color.Transparent)
-        .padding({ left: 8, right: 8 })
+        .height(40)
+        .padding({ left: 16, right: 16 })
         .enabled(this.chartItems.length > 0 && !this.isLoading)
         .attributeModifier(new GlassGhost())
         .onClick(() => { this.saveChartSnapshot(); });

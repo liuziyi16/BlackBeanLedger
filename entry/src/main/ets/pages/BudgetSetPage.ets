@@ -105,7 +105,8 @@ struct BudgetSetPage {
             .fontColor($r('app.color.accent_blue'));
         }
         .backgroundColor(Color.Transparent)
-        .padding({ left: 8, right: 8 })
+        .height(40)
+        .padding({ left: 16, right: 16 })
         .attributeModifier(new GlassGhost())
         .onClick(() => { this.onSave(); });
       }
@@ -153,11 +154,15 @@ struct BudgetSetPage {
             .margin({ top: 8 });
         }
 
-        Text('清除预算')
-          .fontSize(14)
+        Button('清除预算')
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.expense_red'))
+          .backgroundColor($r('app.color.page_background'))
+          .width('100%')
+          .height(48)
           .margin({ top: 16 })
-          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+          .attributeModifier(new GlassGhost())
           .onClick(() => { this.clearBudget(); });
       }
       .width('100%')

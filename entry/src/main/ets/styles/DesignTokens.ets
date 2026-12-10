@@ -34,3 +34,25 @@ export const SHADOW_FLOAT_OFFSET_Y: number = 8;
 
 /** 首页统计卡片高度（vp）—— aurora 光晕需要比原来多一点纵深 */
 export const HERO_CARD_HEIGHT: number = 208;
+
+/** 按钮尺寸系统（v3，与 GlassButton.ets 的修饰器一致） */
+export const BTN_PRIMARY_HEIGHT: number = 52;
+export const BTN_SECONDARY_HEIGHT: number = 48;
+export const BTN_ICON_SIZE: number = 40;
+export const BTN_RADIUS_PRIMARY: number = 26;
+export const BTN_RADIUS_SECONDARY: number = 26;
+export const BTN_RADIUS_ICON: number = 20;
+export const BTN_FONT_PRIMARY: number = 16;
+export const BTN_FONT_SECONDARY: number = 15;
+
+/** 弹窗尺寸系统（v3）—— 卡片圆角 24，标题 17pt 粗体，正文 14pt 次要色，按钮 48vp 高、等宽、间距 12 */
+export const DIALOG_RADIUS: number = 24;
+export const DIALOG_PADDING: number = 20;
+export const DIALOG_TITLE_SIZE: number = 17;
+export const DIALOG_BODY_SIZE: number = 14;
+export const DIALOG_BUTTON_HEIGHT: number = 48;
+export const DIALOG_BUTTON_RADIUS: number = 24;
+export const DIALOG_BUTTON_GAP: number = 12;
+
+/** 小控件：筛选 chip / 迷你操作 chip 的最小触摸高度（vp） */
+export const CHIP_MIN_HEIGHT: number = 36;

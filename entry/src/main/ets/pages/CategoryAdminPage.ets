@@ -6,7 +6,7 @@ import { CategoryStore } from '../common/CategoryStore';
 import { SyncConfig } from '../common/SyncConfig';
 import { SyncService } from '../common/SyncService';
 import { TabSwitcher } from '../components/TabSwitcher';
-import { GlassDanger, GlassGhost, GlassIcon, GlassPrimary } from '../styles/GlassButton';
+import { GlassDanger, GlassDialogDanger, GlassDialogGhost, GlassDialogPrimary, GlassGhost, GlassIcon, GlassPrimary } from '../styles/GlassButton';
 
 /** 服务端色值只认 #rrggbb，其它一律退回主题色（NocoDB 里可能配了非法值） */
 function isHexColor(c: string): boolean {
@@ -155,7 +155,7 @@ struct AdminFormDialog {
         .maxLength(12)
         .width('100%')
         .backgroundColor($r('app.color.page_background'))
-        .borderRadius(10)
+        .borderRadius(16)
         .margin({ top: 6, bottom: 16 })
         .onChange((value: string) => {
           this.nameInput = value;
@@ -220,9 +220,9 @@ struct AdminFormDialog {
           .fontColor($r('app.color.text_medium'))
           .backgroundColor($r('app.color.page_background'))
           .width(104)
-          .height(40)
+          .height(48)
           .margin({ right: 12 })
-          .attributeModifier(new GlassGhost())
+          .attributeModifier(new GlassDialogGhost())
           .onClick(() => {
             if (this.submitting) {
               return;
@@ -251,8 +251,8 @@ struct AdminFormDialog {
           .fontColor($r('app.color.text_on_dark'))
           .backgroundColor($r('app.color.accent_orange'))
           .width(104)
-          .height(40)
-          .attributeModifier(new GlassPrimary())
+          .height(48)
+          .attributeModifier(new GlassDialogPrimary())
           .onClick(() => {
             if (this.submitting) {
               return;
@@ -264,9 +264,9 @@ struct AdminFormDialog {
       .alignItems(VerticalAlign.Center);
     }
     .width('92%')
-    .padding({ left: 20, right: 20, top: 20, bottom: 16 })
+    .padding({ left: 20, right: 20, top: 20, bottom: 20 })
     .backgroundColor($r('app.color.card_background'))
-    .borderRadius(16);
+    .borderRadius(24);
   }
 }
 
@@ -302,10 +302,10 @@ struct AdminConfirmDialog {
           .fontSize(15)
           .fontColor($r('app.color.text_medium'))
           .backgroundColor($r('app.color.page_background'))
-          .height(40)
+          .height(48)
           .layoutWeight(1)
           .margin({ right: 10 })
-          .attributeModifier(new GlassGhost())
+          .attributeModifier(new GlassDialogGhost())
           .onClick(() => {
             this.controller.close();
           });
@@ -313,9 +313,9 @@ struct AdminConfirmDialog {
           .fontSize(15)
           .fontColor($r('app.color.text_on_dark'))
           .backgroundColor($r('app.color.expense_red'))
-          .height(40)
+          .height(48)
           .layoutWeight(1)
-          .attributeModifier(new GlassDanger())
+          .attributeModifier(new GlassDialogDanger())
           .onClick(() => {
             this.onConfirm?.();
             this.controller.close();
@@ -323,10 +323,10 @@ struct AdminConfirmDialog {
       }
       .width('100%');
     }
-    .width('86%')
-    .padding({ left: 20, right: 20, top: 20, bottom: 16 })
+    .width('92%')
+    .padding({ left: 20, right: 20, top: 20, bottom: 20 })
     .backgroundColor($r('app.color.card_background'))
-    .borderRadius(16);
+    .borderRadius(24);
   }
 }
 
@@ -367,7 +367,7 @@ export struct CategoryAdminContent {
     autoCancel: true,
     alignment: DialogAlignment.Center,
     customStyle: true,
-    cornerRadius: 16
+    cornerRadius: 24
   });
   private confirmController: CustomDialogController = new CustomDialogController({
     builder: AdminConfirmDialog({
@@ -378,7 +378,7 @@ export struct CategoryAdminContent {
     autoCancel: true,
     alignment: DialogAlignment.Center,
     customStyle: true,
-    cornerRadius: 16
+    cornerRadius: 24
   });
 
   aboutToAppear(): void {
@@ -726,7 +726,7 @@ export struct CategoryAdminContent {
       autoCancel: true,
       alignment: DialogAlignment.Center,
       customStyle: true,
-      cornerRadius: 16
+      cornerRadius: 24
     });
     this.formController.open();
   }
@@ -767,7 +767,7 @@ export struct CategoryAdminContent {
       autoCancel: true,
       alignment: DialogAlignment.Center,
       customStyle: true,
-      cornerRadius: 16
+      cornerRadius: 24
     });
     this.confirmController.open();
   }
@@ -1079,8 +1079,8 @@ export struct CategoryAdminContent {
           .fontSize(13)
           .fontColor($r('app.color.accent_orange'));
       }
-      .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-      .borderRadius(14)
+      .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+      .borderRadius(18)
       .backgroundColor($r('app.color.category_bg_selected'))
       .margin({ right: 8 })
       .onClick(() => {
@@ -1092,8 +1092,8 @@ export struct CategoryAdminContent {
       }
       .type(ButtonType.Circle)
       .backgroundColor($r('app.color.page_background'))
-      .width(60)
-      .height(60)
+      .width(40)
+      .height(40)
       .attributeModifier(new GlassIcon())
       .onClick(() => {
         this.loadTree(true);
@@ -1132,10 +1132,11 @@ export struct CategoryAdminContent {
         .textAlign(TextAlign.Center)
         .margin({ top: 12, left: 32, right: 32 });
       Button('重试')
-        .fontSize(14)
+        .fontSize(15)
         .fontColor($r('app.color.accent_orange'))
         .backgroundColor($r('app.color.category_bg_selected'))
-        .height(38)
+        .height(48)
+        .padding({ left: 20, right: 20 })
         .margin({ top: 16 })
         .attributeModifier(new GlassGhost())
         .onClick(() => {
@@ -1215,19 +1216,19 @@ export struct CategoryAdminContent {
 
           // 上移 / 下移（第一行禁上移、末行禁下移，禁用态保留位置）
           Stack() { this.sortChevron(true, index > 0); }
-            .width(34).height(34)
+            .width(40).height(40)
             .margin({ right: 2 })
             .onClick(() => { if (index > 0) { this.moveDetail(p, d, -1); } });
           Stack() { this.sortChevron(false, index < p.details.length - 1); }
-            .width(34).height(34)
+            .width(40).height(40)
             .margin({ right: 2 })
             .onClick(() => { if (index < p.details.length - 1) { this.moveDetail(p, d, 1); } });
 
           Stack() { this.editIconView(); }
-            .width(28).height(28)
+            .width(40).height(40)
             .onClick(() => { this.editDetail(d, p); });
           Stack() { this.deleteIconView(); }
-            .width(28).height(28)
+            .width(40).height(40)
             .onClick(() => { this.askDeleteDetail(d); });
         }
         .width('100%')
@@ -1240,7 +1241,9 @@ export struct CategoryAdminContent {
       Text('＋ 添加明细')
         .fontSize(12)
         .fontColor($r('app.color.accent_orange'))
-        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+        .borderRadius(18)
+        .backgroundColor($r('app.color.category_bg_selected'))
         .margin({ top: 6 })
         .onClick(() => {
           this.newDetailOf(p.name);
@@ -1277,7 +1280,7 @@ export struct CategoryAdminContent {
 
         // 项目上移 / 下移排序（禁用态保留位置）
         Stack() { this.sortChevron(true, this.filteredProjects().findIndex((one: AdminProject): boolean => one.id === p.id) > 0); }
-          .width(34).height(34)
+          .width(40).height(40)
           .margin({ right: 2 })
           .onClick(() => {
             if (this.filteredProjects().findIndex((one: AdminProject): boolean => one.id === p.id) > 0) {
@@ -1285,7 +1288,7 @@ export struct CategoryAdminContent {
             }
           });
         Stack() { this.sortChevron(false, this.filteredProjects().findIndex((one: AdminProject): boolean => one.id === p.id) < this.filteredProjects().length - 1); }
-          .width(34).height(34)
+          .width(40).height(40)
           .margin({ right: 2 })
           .onClick(() => {
             if (this.filteredProjects().findIndex((one: AdminProject): boolean => one.id === p.id) < this.filteredProjects().length - 1) {
@@ -1294,12 +1297,12 @@ export struct CategoryAdminContent {
           });
 
         Stack() { this.editIconView(); }
-          .width(30).height(30)
+          .width(40).height(40)
           .onClick(() => {
             this.editProject(p);
           });
         Stack() { this.deleteIconView(); }
-          .width(30).height(30)
+          .width(40).height(40)
           .onClick(() => {
             this.askDeleteProject(p);
           });

@@ -62,6 +62,7 @@ struct RecordDetailPage {
       secondaryButton: {
         value: '删除',
         fontColor: $r('app.color.expense_red'),
+        backgroundColor: $r('app.color.category_bg_expense'),
         action: () => {
           this.deleteRecord();
         }
@@ -196,8 +197,7 @@ struct RecordDetailPage {
           .fontWeight(FontWeight.Medium)
           .fontColor(Color.White)
           .layoutWeight(1)
-          .height(48)
-          .borderRadius(12)
+          .height(52)
           .backgroundColor($r('app.color.income_green'))
           .margin({ right: 6 })
           .attributeModifier(new GlassPrimary())
@@ -208,8 +208,7 @@ struct RecordDetailPage {
           .fontWeight(FontWeight.Medium)
           .fontColor(Color.White)
           .layoutWeight(1)
-          .height(48)
-          .borderRadius(12)
+          .height(52)
           .backgroundColor($r('app.color.expense_red'))
           .margin({ left: 6 })
           .attributeModifier(new GlassDanger())
