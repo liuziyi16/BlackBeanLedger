@@ -1615,7 +1615,7 @@ struct Index {
         .height(208)
         .borderRadius(24)
         .linearGradient({
-          direction: GradientDirection.BottomRight,
+          direction: GradientDirection.RightBottom,
           colors: [[$r('app.color.dark_card_gradient_start'), 0], [$r('app.color.dark_card_background'), 0.6], ['#12121F', 1]]
         });
 
