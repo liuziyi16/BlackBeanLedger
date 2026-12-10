@@ -18,11 +18,66 @@ function getModeLabel(mode: string): string {
   }
 }
 
+/** 数据导出格式选择弹框：与其它弹框统一（主题卡片背景 + 圆角16 + 标题栏） */
+@CustomDialog
+struct ExportFormatDialog {
+  controller: CustomDialogController;
+  onPick?: (index: number) => void;
+
+  build() {
+    Column() {
+      // 标题栏
+      Row() {
+        Text('取消')
+          .fontSize(15)
+          .fontColor($r('app.color.text_secondary'))
+          .width(56)
+          .textAlign(TextAlign.Start)
+          .onClick(() => { this.controller.close(); });
+        Text('选择导出格式')
+          .fontSize(15)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary'))
+          .layoutWeight(1)
+          .textAlign(TextAlign.Center);
+        Blank().width(56);
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 16, bottom: 8 });
+
+      // 选项
+      Row() {
+        Text('📄').fontSize(20).margin({ right: 12 });
+        Text('CSV 文件').fontSize(15).fontColor($r('app.color.text_primary')).layoutWeight(1);
+        Text('明细表格').fontSize(12).fontColor($r('app.color.text_secondary'));
+      }
+      .width('100%')
+      .padding({ left: 20, right: 20, top: 14, bottom: 14 })
+      .onClick(() => { this.onPick?.(0); this.controller.close(); });
+
+      Divider().color($r('app.color.divider')).strokeWidth(0.5);
+
+      Row() {
+        Text('📊').fontSize(20).margin({ right: 12 });
+        Text('图表截图').fontSize(15).fontColor($r('app.color.text_primary')).layoutWeight(1);
+        Text('图片').fontSize(12).fontColor($r('app.color.text_secondary'));
+      }
+      .width('100%')
+      .padding({ left: 20, right: 20, top: 14, bottom: 14 })
+      .onClick(() => { this.onPick?.(1); this.controller.close(); });
+    }
+    .width('92%')
+    .backgroundColor($r('app.color.card_background'))
+    .borderRadius(16)
+    .padding({ bottom: 8 });
+  }
+}
+
 /**
  * 设置内容组件（嵌入底部 Tab 或独立使用）
  *
  * 提供预算设置、数据导出、深色模式、数据同步等配置入口。
- * 视觉参考「星辰记账本」：深蓝圆角卡片 + 顶部星光标题 + 带线性图标的分组列表。
+ * 视觉：透明背景 + 顶部星光标题 + 带线性图标的分组列表，跟随浅色/深色主题。
  */
 @Component
 export struct SettingsContent {
@@ -33,15 +88,24 @@ export struct SettingsContent {
   @Prop @Watch('onRefreshTickChanged') refreshTick: number = 0;
   private themePrefs: ThemePreferences = ThemePreferences.getInstance();
   private budgetPrefs: BudgetPreferences = BudgetPreferences.getInstance();
+  private exportController: CustomDialogController = new CustomDialogController({
+    builder: ExportFormatDialog({ onPick: (index: number): void => { this.onExportPick(index); } }),
+    autoCancel: true,
+    alignment: DialogAlignment.Center,
+    customStyle: true,
+    cornerRadius: 16
+  });
 
-  // 参考图配色（深蓝卡片，固定值，深浅主题都保持同一质感）
-  private cardBg: string = '#1B2A3D';
-  private rowBg: string = '#243650';
-  private rowDivider: string = '#33465E';
-  private titleColor: string = '#FFFFFF';
-  private subColor: string = '#8FA3BC';
-  private valueColor: string = '#A9BDD4';
-  private iconColor: string = '#7FB0FF';
+  // 主题配色：跟随浅色/深色模式，不再用固定深蓝卡片
+  private cardBg: ResourceColor = Color.Transparent;
+  private rowBg: ResourceColor = Color.Transparent;
+  private rowDivider: ResourceColor = $r('app.color.divider');
+  private titleColor: ResourceColor = $r('app.color.text_primary');
+  private subColor: ResourceColor = $r('app.color.text_secondary');
+  private valueColor: ResourceColor = $r('app.color.text_secondary');
+  private iconColor: ResourceColor = $r('app.color.accent_blue');
+  /** 图标挖空色：行变透明后，月牙挖空要用页面背景色才有对比 */
+  private cutoutColor: ResourceColor = $r('app.color.page_background');
 
   aboutToAppear(): void {
     this.refreshLabels();
@@ -84,25 +148,18 @@ export struct SettingsContent {
     this.syncLabel = lastAt > 0 ? '已开启' : '已配置·待同步';
   }
 
-  /** 弹出导出格式选择 */
+  /** 弹出导出格式选择（自绘弹框，与其它弹框风格一致） */
   private showExportSheet(): void {
-    const prompt = this.getUIContext().getPromptAction();
-    prompt.showActionMenu({
-      title: '选择导出格式',
-      buttons: [
-        { text: 'CSV文件', color: '#000000' },
-        { text: '图表截图', color: '#000000' }
-      ]
-    }).then((data: object) => {
-      const idx: number = data['index'] as number;
-      if (idx === 0) {
-        this.exportCSV();
-      } else if (idx === 1) {
-        router.pushUrl({ url: 'pages/ExportChartPage' });
-      }
-    }).catch((_err: Error) => {
-      // 用户取消
-    });
+    this.exportController.open();
+  }
+
+  /** 导出格式选择回调 */
+  private onExportPick(index: number): void {
+    if (index === 0) {
+      this.exportCSV();
+    } else if (index === 1) {
+      router.pushUrl({ url: 'pages/ExportChartPage' });
+    }
   }
 
   /** 导出 CSV */
@@ -212,7 +269,7 @@ export struct SettingsContent {
         .width(11)
         .height(11)
         .borderRadius(6)
-        .backgroundColor(this.rowBg)
+        .backgroundColor(this.cutoutColor)
         .offset({ x: 3, y: -2 });
     }
     .width(18)
@@ -284,7 +341,8 @@ export struct SettingsContent {
             .width(56)
             .height(56)
             .borderRadius(28)
-            .backgroundColor('#2E4A6B');
+            .backgroundColor(Color.Transparent)
+            .border({ width: 1, color: this.iconColor });
           this.starIcon();
         }
         .width(56)
