@@ -216,7 +216,7 @@ export struct SettingsContent {
       .backgroundColor(this.cardBg)
       .borderRadius({ topLeft: 18, topRight: 18 })
 
-      // 分组列表：2 行设置项
+      // 分组列表：2 行设置项（预算 / 导出用户不需要，保持无入口）
       Column() {
         this.settingRow(2, '数据同步', 2, () => {
           router.pushUrl({ url: 'pages/SyncSettingsPage' });

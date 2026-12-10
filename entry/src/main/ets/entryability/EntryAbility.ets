@@ -54,25 +54,24 @@ export default class EntryAbility extends UIAbility {
     // 先初始化数据库，完成后再加载页面（onCreate不支持async，必须在此等待）
     RecordDatabase.getInstance().initDatabase(this.context).then(() => {
       hilog.info(DOMAIN, 'testTag', '数据库初始化成功');
-      windowStage.loadContent('pages/Index', (err) => {
-        if (err.code) {
-          hilog.error(DOMAIN, 'testTag', 'Failed to load the content. Cause: %{public}s', JSON.stringify(err));
-          return;
-        }
-        hilog.info(DOMAIN, 'testTag', 'Succeeded in loading the content.');
-      });
+      this.loadIndex(windowStage);
       // 页面先渲染，同步配置和自动同步放到后台，不阻塞启动
       this.startAutoSync();
     }).catch((err: Error) => {
       hilog.error(DOMAIN, 'testTag', '数据库初始化失败: %{public}s', err.message);
       // 即使DB失败也尝试加载页面（Index内部有错误处理）
-      windowStage.loadContent('pages/Index', (err) => {
-        if (err.code) {
-          hilog.error(DOMAIN, 'testTag', 'Failed to load the content. Cause: %{public}s', JSON.stringify(err));
-          return;
-        }
-        hilog.info(DOMAIN, 'testTag', 'Succeeded in loading the content.');
-      });
+      this.loadIndex(windowStage);
+    });
+  }
+
+  /** 加载首页（数据库成功/失败两路共用，保持行为一致） */
+  private loadIndex(windowStage: window.WindowStage): void {
+    windowStage.loadContent('pages/Index', (err) => {
+      if (err.code) {
+        hilog.error(DOMAIN, 'testTag', 'Failed to load the content. Cause: %{public}s', JSON.stringify(err));
+        return;
+      }
+      hilog.info(DOMAIN, 'testTag', 'Succeeded in loading the content.');
     });
   }
 

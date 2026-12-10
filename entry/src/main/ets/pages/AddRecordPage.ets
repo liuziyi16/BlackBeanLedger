@@ -1,7 +1,10 @@
 import { promptAction, router } from '@kit.ArkUI';
+import { preferences } from '@kit.ArkData';
+import { common } from '@kit.AbilityKit';
 import { InsertRecord, Record } from '../model/RecordModel';
 import { RecordDatabase } from '../database/RecordDatabase';
 import { DateUtil } from '../utils/DateUtil';
+import { parseAmountStrict } from '../utils/AmountUtil';
 import { getCategoriesByType, EXPENSE_CATEGORIES, CategoryItem } from '../constants/CategoryConstants';
 import { BudgetPreferences } from '../utils/BudgetPreferences';
 import { TabSwitcher } from '../components/TabSwitcher';
@@ -46,6 +49,14 @@ export struct AddRecordContent {
   @State note: string = '';
   @State selectedDate: Date = new Date();
   @State displayDate: string = '今天';
+  /** 常用分类（当前类型下用得最多的 5 个，由已有记录统计得出） */
+  @State frequentCategories: string[] = [];
+  /** 防重复提交：保存进行中时再次点保存直接忽略 */
+  private isSaving: boolean = false;
+  /** 统计常用分类用的全量记录缓存（aboutToAppear 时查一次） */
+  private allRecordsCache: Record[] = [];
+  /** 上次使用的类型/分类存在 app_settings（与 Budget/Theme 同一个 store） */
+  private lastUsedStore: preferences.Preferences | null = null;
   /** 编辑模式：传入待编辑的记录 */
   @Prop editRecord?: Record;
   /** 底部按钮区距离容器底边的留白：弹窗内 20 足够，独立页面要更大避免贴住屏幕底边/手势区 */
@@ -60,9 +71,165 @@ export struct AddRecordContent {
       this.populateEditData();
     } else {
       this.displayDate = DateUtil.formatDateTimeShort(new Date());
+      // 新建：恢复上次使用的类型/分类（异步读到后再应用）
+      this.restoreLastUsed();
     }
     this.rebuildCategoryNames();
     this.reloadDetailOptions();
+    this.loadFrequentCategories();
+  }
+
+  /** 查一次全量记录并算出常用分类（失败时静默，常用行不显示） */
+  private async loadFrequentCategories(): Promise<void> {
+    try {
+      this.allRecordsCache = await this.db.getAllRecords();
+      this.computeFrequentCategories();
+    } catch (e) {
+      this.allRecordsCache = [];
+      this.frequentCategories = [];
+    }
+  }
+
+  /** 按当前类型统计各分类出现次数，取前 5 个 */
+  private computeFrequentCategories(): void {
+    const counts: Map<string, number> = new Map();
+    for (const r of this.allRecordsCache) {
+      if (r.type !== this.currentType) {
+        continue;
+      }
+      counts.set(r.category, (counts.get(r.category) ?? 0) + 1);
+    }
+    const sorted: string[] = [];
+    counts.forEach((v: number, k: string): void => {
+      sorted.push(k);
+    });
+    sorted.sort((a: string, b: string): number => (counts.get(b) ?? 0) - (counts.get(a) ?? 0));
+    this.frequentCategories = sorted.slice(0, 5);
+  }
+
+  private async getLastUsedStore(): Promise<preferences.Preferences | null> {
+    if (this.lastUsedStore !== null) {
+      return this.lastUsedStore;
+    }
+    try {
+      const ctx: common.UIAbilityContext =
+        this.getUIContext().getHostContext() as common.UIAbilityContext;
+      this.lastUsedStore = await preferences.getPreferences(ctx, 'app_settings');
+      return this.lastUsedStore;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /** 新建时恢复上次使用的类型 + 分类（仅当该分类仍属于该类型时才用） */
+  private async restoreLastUsed(): Promise<void> {
+    const store: preferences.Preferences | null = await this.getLastUsedStore();
+    if (store === null) {
+      return;
+    }
+    const t: string = store.getSync('last_record_type', '') as string;
+    if (t !== 'expense' && t !== 'income') {
+      return;
+    }
+    const type: 'expense' | 'income' = t as 'expense' | 'income';
+    const names: string[] = getCategoriesByType(type).map((c: CategoryItem): string => c.name);
+    this.currentType = type;
+    const c: string = store.getSync('last_record_category', '') as string;
+    this.selectedCategory = (c.length > 0 && names.indexOf(c) >= 0) ? c : (names.length > 0 ? names[0] : '');
+    this.selectedDetail = '';
+    this.rebuildCategoryNames();
+    this.reloadDetailOptions();
+    this.computeFrequentCategories();
+  }
+
+  /** 保存成功后记住本次的类型 + 分类，供下次新建默认选中 */
+  private async saveLastUsed(): Promise<void> {
+    try {
+      const store: preferences.Preferences | null = await this.getLastUsedStore();
+      if (store === null) {
+        return;
+      }
+      await store.put('last_record_type', this.currentType);
+      await store.put('last_record_category', this.selectedCategory);
+      await store.flush();
+    } catch (e) {
+      // 记住失败不影响保存结果
+    }
+  }
+
+  /** 把 "YYYY-MM-DD HH:mm" 解析成 Date；严格解析失败时用本地拆分兜底，再失败返回 new Date()
+   * 注意：DateUtil.parseDateTime 是另一位负责人刚补的严格解析（非法返回 null），优先用它。 */
+  private parseRecordDate(dateStr: string): Date {
+    const strict: Date | null = DateUtil.parseDateTime(dateStr);
+    if (strict !== null) {
+      return strict;
+    }
+    try {
+      const parts: string[] = dateStr.split(' ');
+      const dParts: string[] = parts[0].split('-');
+      if (dParts.length !== 3) {
+        return new Date();
+      }
+      const y: number = parseInt(dParts[0]);
+      const m: number = parseInt(dParts[1]);
+      const d: number = parseInt(dParts[2]);
+      let hh: number = 0;
+      let mm: number = 0;
+      if (parts.length > 1) {
+        const tParts: string[] = parts[1].split(':');
+        if (tParts.length >= 2) {
+          hh = parseInt(tParts[0]);
+          mm = parseInt(tParts[1]);
+        }
+      }
+      const parsed: Date = new Date(y, m - 1, d, hh, mm);
+      return isNaN(parsed.getTime()) ? new Date() : parsed;
+    } catch (e) {
+      return new Date();
+    }
+  }
+
+  /** 表单是否填过内容（取消时据此决定是否弹确认框） */
+  private isFormDirty(): boolean {
+    if (this.editRecord) {
+      const rec: Record = this.editRecord;
+      return this.amountStr.trim() !== rec.amount.toString() ||
+        this.currentType !== rec.type ||
+        this.selectedCategory !== rec.category ||
+        this.selectedDetail !== (rec.detail ?? '') ||
+        this.note.trim() !== (rec.note ?? '') ||
+        DateUtil.formatDateTime(this.selectedDate) !== rec.date;
+    }
+    const firstCats: CategoryItem[] = getCategoriesByType(this.currentType);
+    const firstName: string = firstCats.length > 0 ? firstCats[0].name : '';
+    return this.amountStr.trim().length > 0 ||
+      this.note.trim().length > 0 ||
+      this.selectedDetail.length > 0 ||
+      this.selectedCategory !== firstName;
+  }
+
+  /** 取消：填过内容先确认「放弃此次记账？」，空白表单直接关闭 */
+  private onCancelTap(): void {
+    if (!this.isFormDirty()) {
+      this.onCancel?.();
+      return;
+    }
+    this.getUIContext().showAlertDialog({
+      title: '放弃此次记账？',
+      message: '已填写的内容将不会保存。',
+      primaryButton: {
+        value: '放弃',
+        fontColor: $r('app.color.expense_red'),
+        action: () => {
+          this.onCancel?.();
+        }
+      },
+      secondaryButton: {
+        value: '继续编辑',
+        action: () => {
+        }
+      }
+    });
   }
 
   /** 父页面 onPageShow 时触发：重读一次明细选项，避免同步后还用着旧列表 */
@@ -174,7 +341,7 @@ export struct AddRecordContent {
     this.selectedCategory = rec.category;
     this.selectedDetail = rec.detail !== undefined && rec.detail !== null ? rec.detail : '';
     this.note = rec.note;
-    this.selectedDate = new Date(rec.date);
+    this.selectedDate = this.parseRecordDate(rec.date);
     this.displayDate = DateUtil.formatDateTimeShort(this.selectedDate);
   }
 
@@ -191,30 +358,42 @@ export struct AddRecordContent {
   }
 
   private switchTab(type: 'expense' | 'income'): void {
+    const prevCategory: string = this.selectedCategory;
     this.currentType = type;
-    this.selectedCategory = '';
+    // 编辑模式：原分类属于新类型就保留，否则回到新类型第一个（不静默清空成无效值）
+    const names: string[] = getCategoriesByType(type).map((c: CategoryItem): string => c.name);
+    this.selectedCategory = names.indexOf(prevCategory) >= 0 ? prevCategory : '';
     this.rebuildCategoryNames();
     // 明细跟着类型走：支出页选的「装修」不能带到收入记录上
     this.selectedDetail = '';
     // 项目也换了（支出/收入两套），明细选项必须按新项目重取
     this.reloadDetailOptions();
+    this.computeFrequentCategories();
   }
 
-  /** 先选日期，确定后接着选时间，合并成完整时间戳 */
+  /** 先选日期，确定后接着选时间，合并成完整时间戳。
+   * 日期在 onDateAccept 里立即提交（保留原时间），时间选择器只调时间，
+   * 所以取消时间选择也不会丢掉刚选的日期。 */
   private showDatePicker(): void {
     this.getUIContext().showDatePickerDialog({
       start: new Date('2000-1-1'),
       end: new Date('2100-12-31'),
       selected: this.selectedDate,
       onDateAccept: (value: Date) => {
+        const merged: Date = new Date(value);
+        merged.setHours(this.selectedDate.getHours());
+        merged.setMinutes(this.selectedDate.getMinutes());
+        this.selectedDate = merged;
+        this.displayDate = DateUtil.formatDateTimeShort(merged);
         this.getUIContext().showTimePickerDialog({
-          selected: value,
+          selected: merged,
           useMilitaryTime: true,
           onAccept: (time: TimePickerResult) => {
-            value.setHours(time.hour);
-            value.setMinutes(time.minute);
-            this.selectedDate = value;
-            this.displayDate = DateUtil.formatDateTimeShort(value);
+            const withTime: Date = new Date(this.selectedDate);
+            withTime.setHours(time.hour);
+            withTime.setMinutes(time.minute);
+            this.selectedDate = withTime;
+            this.displayDate = DateUtil.formatDateTimeShort(withTime);
           }
         });
       }
@@ -239,24 +418,38 @@ export struct AddRecordContent {
   }
 
   private async saveRecord(): Promise<void> {
-    const amount: number = parseFloat(this.amountStr) || 0;
-    if (amount <= 0) {
-      promptAction.showToast({ message: '请输入金额', duration: 2000 });
+    // 防重复提交
+    if (this.isSaving) {
       return;
     }
+    // 严格金额校验：非法格式直接提示，不静默截断
+    const parsed = parseAmountStrict(this.amountStr);
+    if (!parsed.ok) {
+      promptAction.showToast({ message: parsed.error, duration: 2000 });
+      return;
+    }
+    const amount: number = parsed.value;
     if (!this.selectedCategory) {
       promptAction.showToast({ message: '请选择分类', duration: 2000 });
       return;
     }
 
-    // 超支检查：仅针对新增支出（非编辑、非收入）
-    if (!this.editRecord && this.currentType === 'expense') {
+    // 超支检查：针对支出，按所选日期的年月算（不只是当前月）；编辑也检查，
+    // 编辑时预计总额 = 该月支出 - 旧金额 + 新金额（旧记录在同月时才减）
+    if (this.currentType === 'expense') {
       const budget: number = this.budgetPrefs.getBudgetSync();
       if (budget > 0) {
         try {
-          const currentYM = DateUtil.getCurrentYearMonth();
-          const monthStats = await this.db.getMonthStats(currentYM.year, currentYM.month);
-          const projectedTotal: number = monthStats.totalExpense + amount;
+          const year: number = this.selectedDate.getFullYear();
+          const month: number = this.selectedDate.getMonth() + 1;
+          const monthStats = await this.db.getMonthStats(year, month);
+          let projectedTotal: number = monthStats.totalExpense + amount;
+          if (this.editRecord && this.editRecord.type === 'expense') {
+            const oldDate: Date = this.parseRecordDate(this.editRecord.date);
+            if (oldDate.getFullYear() === year && oldDate.getMonth() + 1 === month) {
+              projectedTotal -= this.editRecord.amount;
+            }
+          }
           if (projectedTotal > budget) {
             this.getUIContext().showAlertDialog({
               title: '超支提醒',
@@ -286,8 +479,14 @@ export struct AddRecordContent {
     await this.performSave(amount);
   }
 
-  /** 实际执行保存（已通过校验与超支确认） */
+  /** 实际执行保存（已通过校验与超支确认）。
+   * 防重复提交的 isSaving 在这里设/复位（不在 saveRecord 里提前设）：
+   * 超支确认框弹出期间 flag 仍是 false，即使用户用系统返回划掉确认框也不会把保存锁死。 */
   private async performSave(amount: number): Promise<void> {
+    if (this.isSaving) {
+      return;
+    }
+    this.isSaving = true;
     try {
       const dateTime: string = DateUtil.formatDateTime(this.selectedDate);
       const timestamp: number = DateUtil.getTimestamp(dateTime);
@@ -310,7 +509,7 @@ export struct AddRecordContent {
         detailValue = '';
       }
       newRec.detail = detailValue;
-      newRec.note = this.note;
+      newRec.note = this.note.trim();
       newRec.date = dateTime;
       newRec.timestamp = timestamp;
       if (this.editRecord) {
@@ -318,7 +517,12 @@ export struct AddRecordContent {
       } else {
         await this.db.insertRecord(newRec);
       }
-      this.resetForm();
+      // 保存成功后记住本次类型 + 分类（要在 resetForm 之前，reset 会改回默认分类）
+      await this.saveLastUsed();
+      // 编辑模式不清空表单（保留在编辑页的上下文）；新增才重置
+      if (!this.editRecord) {
+        this.resetForm();
+      }
       this.onSaved?.();
 
       // 保存成功后自动同步；未配置同步时给出普通保存提示
@@ -330,6 +534,8 @@ export struct AddRecordContent {
     } catch (err) {
       promptAction.showToast({ message: '保存失败', duration: 2000 });
       console.error(`保存记录失败: ${JSON.stringify(err)}`);
+    } finally {
+      this.isSaving = false;
     }
   }
 
@@ -380,6 +586,46 @@ export struct AddRecordContent {
           .shadow({ radius: 12, color: $r('app.color.shadow_color'), offsetY: 4 });
 
           Blank().height(12);
+
+          // 常用分类：当前类型下用得最多的 5 个，点一下直接选中
+          if (this.frequentCategories.length > 0) {
+            Column() {
+              Text('常用')
+                .fontSize(13)
+                .fontColor($r('app.color.text_secondary'))
+                .width('100%');
+              Scroll() {
+                Row() {
+                  ForEach(this.frequentCategories, (name: string) => {
+                    Text(name)
+                      .fontSize(13)
+                      .fontColor(this.selectedCategory === name ?
+                        $r('app.color.text_on_dark') : $r('app.color.text_primary'))
+                      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                      .borderRadius(14)
+                      .backgroundColor(this.selectedCategory === name ?
+                        $r('app.color.accent_orange') : $r('app.color.page_background'))
+                      .margin({ right: 8 })
+                      .onClick(() => {
+                        this.selectedCategory = name;
+                        this.onProjectChanged();
+                        this.syncSelectDisplay();
+                      });
+                  }, (name: string) => name);
+                }
+              }
+              .scrollable(ScrollDirection.Horizontal)
+              .scrollBar(BarState.Off)
+              .width('100%')
+              .margin({ top: 8 });
+            }
+            .width('100%')
+            .padding({ left: 20, right: 20, top: 14, bottom: 14 })
+            .backgroundColor($r('app.color.card_background'))
+            .borderRadius(16);
+
+            Blank().height(12);
+          }
 
           // 分类：下拉框
           Row() {
@@ -501,7 +747,7 @@ export struct AddRecordContent {
             .borderRadius(27)
             .margin({ right: 10 })
             .attributeModifier(new GlassGhost())
-            .onClick(() => { if (this.onCancel) { this.onCancel(); } });
+            .onClick(() => { this.onCancelTap(); });
 
           Button('保存')
             .fontSize(16)

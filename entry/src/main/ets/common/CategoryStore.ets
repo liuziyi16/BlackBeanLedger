@@ -80,65 +80,62 @@ export class CategoryStore {
     }
     try {
       this.prefs = await preferences.getPreferences(context, STORE_NAME);
-      const e: string = await this.prefs.get(KEY_EXPENSE, '') as string;
-      const i: string = await this.prefs.get(KEY_INCOME, '') as string;
-      const d: string = await this.prefs.get(KEY_DETAIL, '') as string;
-      const f: string = await this.prefs.get(KEY_FULL, '') as string;
-      const cd: string = await this.prefs.get(KEY_COLOR_DETAIL, '') as string;
-      const cc: string = await this.prefs.get(KEY_COLOR_CAT, '') as string;
-      const cf: string = await this.prefs.get(KEY_COLOR_FLAG, '') as string;
-      const dm: string = await this.prefs.get(KEY_DETAIL_MAP, '') as string;
-      const op: string = await this.prefs.get(KEY_ORDER_PROJECT, '') as string;
-      const od: string = await this.prefs.get(KEY_ORDER_DETAIL, '') as string;
-      if (e.length > 0) {
-        this.expense = this.sanitize(JSON.parse(e) as string[]);
-      }
-      if (i.length > 0) {
-        this.income = this.sanitize(JSON.parse(i) as string[]);
-      }
-      if (d.length > 0) {
-        this.detail = this.sanitize(JSON.parse(d) as string[]);
-      }
-      if (f.length > 0) {
-        this.full = this.sanitize(JSON.parse(f) as string[]);
-      }
-      const md: Map<string, string> = this.deserializeColors(cd);
-      if (md.size > 0) {
-        this.colorDetail = md;
-      }
-      const mc: Map<string, string> = this.deserializeColors(cc);
-      if (mc.size > 0) {
-        this.colorCat = mc;
-      }
-      const mf: Map<string, string> = this.deserializeColors(cf);
-      if (mf.size > 0) {
-        this.colorFlag = mf;
-      }
-      const mm: Map<string, string[]> = this.deserializeDetailMap(dm);
-      if (mm.size > 0) {
-        this.detailMap = mm;
-      }
-      if (op.length > 0) {
-        this.orderProject = this.sanitize(JSON.parse(op) as string[]);
-      }
-      const om: Map<string, string[]> = this.deserializeDetailMap(od);
-      if (om.size > 0) {
-        this.orderDetail = om;
-      }
     } catch (err) {
-      // 读不到就用内置分类，不影响使用
-      this.expense = [];
-      this.income = [];
-      this.detail = [];
-      this.full = [];
-      this.detailMap = new Map<string, string[]>();
-      this.colorDetail = new Map<string, string>();
-      this.colorCat = new Map<string, string>();
-      this.colorFlag = new Map<string, string>();
-      this.orderProject = [];
-      this.orderDetail = new Map<string, string[]>();
+      // preferences 本身打不开：保持内置空缓存，loaded 不置位，下次 init() 可重试
+      this.prefs = null;
+      return;
+    }
+    // 每个 key 单独读、单独解析：一个损坏不拖垮其余缓存，好 key 照常用
+    this.expense = this.parseStringArray(await this.getPrefString(KEY_EXPENSE));
+    this.income = this.parseStringArray(await this.getPrefString(KEY_INCOME));
+    this.detail = this.parseStringArray(await this.getPrefString(KEY_DETAIL));
+    this.full = this.parseStringArray(await this.getPrefString(KEY_FULL));
+    const md: Map<string, string> = this.deserializeColors(await this.getPrefString(KEY_COLOR_DETAIL));
+    if (md.size > 0) {
+      this.colorDetail = md;
+    }
+    const mc: Map<string, string> = this.deserializeColors(await this.getPrefString(KEY_COLOR_CAT));
+    if (mc.size > 0) {
+      this.colorCat = mc;
+    }
+    const mf: Map<string, string> = this.deserializeColors(await this.getPrefString(KEY_COLOR_FLAG));
+    if (mf.size > 0) {
+      this.colorFlag = mf;
+    }
+    const mm: Map<string, string[]> = this.deserializeDetailMap(await this.getPrefString(KEY_DETAIL_MAP));
+    if (mm.size > 0) {
+      this.detailMap = mm;
+    }
+    this.orderProject = this.parseStringArray(await this.getPrefString(KEY_ORDER_PROJECT));
+    const om: Map<string, string[]> = this.deserializeDetailMap(await this.getPrefString(KEY_ORDER_DETAIL));
+    if (om.size > 0) {
+      this.orderDetail = om;
     }
     this.loaded = true;
+  }
+
+  /** 读一个字符串偏好，读不到返回 ''（不抛） */
+  private async getPrefString(key: string): Promise<string> {
+    if (!this.prefs) {
+      return '';
+    }
+    try {
+      return (await this.prefs.get(key, '')) as string;
+    } catch (err) {
+      return '';
+    }
+  }
+
+  /** 解析字符串数组缓存：空串或损坏的 JSON 返回 []，不抛 */
+  private parseStringArray(src: string): string[] {
+    if (src === undefined || src === null || src.length === 0) {
+      return [];
+    }
+    try {
+      return this.sanitize(JSON.parse(src) as string[]);
+    } catch (err) {
+      return [];
+    }
   }
 
   /** 去空、去重（保持服务端下发的顺序），避免脏选项出现在界面上 */
@@ -503,7 +500,7 @@ export class CategoryStore {
 
   /** 明细节项（「新明细」单选字段）；没拉到过就返回空数组，界面据此隐藏明细区块 */
   getDetail(): string[] {
-    return this.detail;
+    return this.detail.slice();
   }
 
   /** 有明细的项目名（detail_map 的键，保持服务端下发顺序；空数组 = 老服务端没下发） */
@@ -610,6 +607,6 @@ export class CategoryStore {
    * 用来判断「这个分类名服务端认不认」，从而决定要不要对历史数据做兜底映射。
    */
   getFull(): string[] {
-    return this.full;
+    return this.full.slice();
   }
 }

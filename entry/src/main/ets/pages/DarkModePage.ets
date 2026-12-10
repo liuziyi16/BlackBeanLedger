@@ -29,6 +29,16 @@ struct DarkModePage {
   }
 
   private async onSelect(mode: string): Promise<void> {
+    if (mode === this.selectedMode) {
+      return;
+    }
+    // 先持久化，成功后再应用 + 刷新选中态；持久化失败不应用、不改选中态
+    // 注意：putColorMode 失败时返回 false 而不是抛错，必须检查返回值
+    const saved: boolean = await this.prefs.putColorMode(mode);
+    if (!saved) {
+      promptAction.showToast({ message: '切换失败', duration: 1500 });
+      return;
+    }
     this.selectedMode = mode;
     const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
     const appCtx: common.ApplicationContext = ctx.getApplicationContext();
@@ -45,7 +55,6 @@ struct DarkModePage {
         break;
     }
 
-    await this.prefs.putColorMode(mode);
     promptAction.showToast({ message: '已切换', duration: 1000 });
   }
 

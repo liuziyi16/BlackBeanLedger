@@ -8,7 +8,7 @@ import { CategoryStore } from '../common/CategoryStore';
 export struct CategoryGrid {
   @Prop categories: CategoryItem[] = [];
   @Link selectedCategory: string;
-  /** 颜色版本号：父页面同步后递增，触发宫格重画（ArkUI 不会因为静态数据变了自动重渲染） */
+  /** 颜色版本号：保留字段（历史调用方仍传），ForEach key 已改为稳定 item.name，不再用它强制重建 */
   @Prop colorVersion: number = 0;
 
   build() {
@@ -18,7 +18,7 @@ export struct CategoryGrid {
           GridItem() {
             this.buildItem(item);
           }
-        }, (item: CategoryItem) => `${item.name}_${this.colorVersion}`)
+        }, (item: CategoryItem) => item.name)
       }
       .columnsTemplate('1fr 1fr 1fr 1fr')
       .rowsGap(14)

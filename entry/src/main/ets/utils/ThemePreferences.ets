@@ -28,10 +28,22 @@ export class ThemePreferences {
 
   /**
    * 保存颜色模式：'light' | 'dark' | 'system'
+   * @returns true 表示已写入；模式非法或存储未初始化时返回 false，本次不写。
+   * 返回 false 而不是抛错，是因为调用方 DarkModePage.onSelect 没有
+   * try/catch，抛错会变成未处理异常。
    */
-  async putColorMode(mode: string): Promise<void> {
-    await this.store?.put(KEY_COLOR_MODE, mode);
-    await this.store?.flush();
+  async putColorMode(mode: string): Promise<boolean> {
+    if (mode !== 'light' && mode !== 'dark' && mode !== 'system') {
+      console.error('ThemePreferences: 颜色模式无效');
+      return false;
+    }
+    if (!this.store) {
+      console.error('ThemePreferences: 存储未初始化');
+      return false;
+    }
+    await this.store.put(KEY_COLOR_MODE, mode);
+    await this.store.flush();
+    return true;
   }
 
   /**

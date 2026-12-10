@@ -27,11 +27,23 @@ export class BudgetPreferences {
   }
 
   /**
-   * 保存月度预算（元）
+   * 保存月度预算（元）；0 表示清除。
+   * @returns true 表示已写入；金额非法（NaN/Infinity/负数）或存储未初始化时
+   * 返回 false，本次不写。返回 false 而不是抛错，是因为调用方
+   * BudgetSetPage.onSave 没有 try/catch，抛错会变成未处理异常。
    */
-  async putBudget(amount: number): Promise<void> {
-    await this.store?.put(KEY_BUDGET, amount);
-    await this.store?.flush();
+  async putBudget(amount: number): Promise<boolean> {
+    if (!Number.isFinite(amount) || amount < 0) {
+      console.error('BudgetPreferences: 预算金额无效');
+      return false;
+    }
+    if (!this.store) {
+      console.error('BudgetPreferences: 存储未初始化');
+      return false;
+    }
+    await this.store.put(KEY_BUDGET, amount);
+    await this.store.flush();
+    return true;
   }
 
   /**

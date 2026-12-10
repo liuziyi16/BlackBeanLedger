@@ -1,5 +1,7 @@
 import { promptAction, router } from '@kit.ArkUI';
 import { BudgetPreferences } from '../utils/BudgetPreferences';
+import { RecordDatabase } from '../database/RecordDatabase';
+import { DateUtil } from '../utils/DateUtil';
 import { GlassGhost, GlassIcon } from '../styles/GlassButton';
 
 /**
@@ -9,10 +11,14 @@ import { GlassGhost, GlassIcon } from '../styles/GlassButton';
 @Component
 struct BudgetSetPage {
   @State budgetInput: string = '';
+  /** 本月已支出（用于预算对照显示） */
+  @State monthSpendText: string = '';
   private prefs: BudgetPreferences = BudgetPreferences.getInstance();
+  private db: RecordDatabase = RecordDatabase.getInstance();
 
   aboutToAppear(): void {
     this.loadBudget();
+    this.loadMonthSpend();
   }
 
   private loadBudget(): void {
@@ -20,13 +26,54 @@ struct BudgetSetPage {
     this.budgetInput = current > 0 ? current.toString() : '';
   }
 
+  /** 本月已支出 vs 当前预算（只读展示，失败时不显示） */
+  private async loadMonthSpend(): Promise<void> {
+    try {
+      const ym = DateUtil.getCurrentYearMonth();
+      const stats = await this.db.getMonthStats(ym.year, ym.month);
+      const budget: number = this.prefs.getBudgetSync();
+      this.monthSpendText = budget > 0 ?
+        `本月已支出 ¥${stats.totalExpense.toFixed(2)} / 预算 ¥${budget.toFixed(2)}` :
+        `本月已支出 ¥${stats.totalExpense.toFixed(2)}（未设置预算）`;
+    } catch (e) {
+      this.monthSpendText = '';
+    }
+  }
+
+  /** 空输入或 0 = 清除预算 */
+  private async clearBudget(): Promise<void> {
+    // 注意：putBudget 失败时返回 false 而不是抛错，必须检查返回值
+    const ok: boolean = await this.prefs.putBudget(0);
+    if (!ok) {
+      promptAction.showToast({ message: '保存失败', duration: 2000 });
+      return;
+    }
+    this.budgetInput = '';
+    promptAction.showToast({ message: '预算已清除', duration: 1500 });
+    router.back();
+  }
+
   private async onSave(): Promise<void> {
-    const value: number = parseFloat(this.budgetInput);
-    if (isNaN(value) || value <= 0) {
+    const text: string = this.budgetInput.trim();
+    if (text.length === 0) {
+      await this.clearBudget();
+      return;
+    }
+    const value: number = parseFloat(text);
+    if (isNaN(value) || value < 0) {
       promptAction.showToast({ message: '请输入有效的预算金额', duration: 2000 });
       return;
     }
-    await this.prefs.putBudget(value);
+    if (value === 0) {
+      await this.clearBudget();
+      return;
+    }
+    // 注意：putBudget 失败时返回 false 而不是抛错，必须检查返回值
+    const ok: boolean = await this.prefs.putBudget(value);
+    if (!ok) {
+      promptAction.showToast({ message: '保存失败', duration: 2000 });
+      return;
+    }
     promptAction.showToast({ message: '预算已保存', duration: 1500 });
     router.back();
   }
@@ -98,6 +145,20 @@ struct BudgetSetPage {
           .fontSize(12)
           .fontColor($r('app.color.text_light'))
           .margin({ top: 12 });
+
+        if (this.monthSpendText.length > 0) {
+          Text(this.monthSpendText)
+            .fontSize(13)
+            .fontColor($r('app.color.text_medium'))
+            .margin({ top: 8 });
+        }
+
+        Text('清除预算')
+          .fontSize(14)
+          .fontColor($r('app.color.expense_red'))
+          .margin({ top: 16 })
+          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+          .onClick(() => { this.clearBudget(); });
       }
       .width('100%')
       .padding(20)

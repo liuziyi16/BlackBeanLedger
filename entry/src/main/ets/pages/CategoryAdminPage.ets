@@ -490,51 +490,63 @@ export struct CategoryAdminContent {
   /** 项目上移/下移：在当前支出/收入分组内交换位置并持久化顺序 */
   private async moveProject(p: AdminProject, delta: number): Promise<void> {
     if (this.busy) {
+      this.toast('操作进行中，请稍候');
       return;
     }
-    const visible: AdminProject[] = this.filteredProjects();
-    const idx: number = visible.findIndex((one: AdminProject): boolean => one.id === p.id);
-    const target: number = idx + delta;
-    if (idx < 0 || target < 0 || target >= visible.length) {
-      return;
-    }
-    const arr: AdminProject[] = visible.slice();
-    const tmp: AdminProject = arr[idx];
-    arr[idx] = arr[target];
-    arr[target] = tmp;
-    // 全局顺序 = 当前可见的新顺序 + 另一类项目保持原相对位置
-    const want: string = this.flagWord();
-    const others: string[] = [];
-    for (const one of this.allProjects) {
-      if (one.flag !== want) {
-        others.push(one.name);
+    this.busy = true;
+    try {
+      const visible: AdminProject[] = this.filteredProjects();
+      const idx: number = visible.findIndex((one: AdminProject): boolean => one.id === p.id);
+      const target: number = idx + delta;
+      if (idx < 0 || target < 0 || target >= visible.length) {
+        return;
       }
+      const arr: AdminProject[] = visible.slice();
+      const tmp: AdminProject = arr[idx];
+      arr[idx] = arr[target];
+      arr[target] = tmp;
+      // 全局顺序 = 当前可见的新顺序 + 另一类项目保持原相对位置
+      const want: string = this.flagWord();
+      const others: string[] = [];
+      for (const one of this.allProjects) {
+        if (one.flag !== want) {
+          others.push(one.name);
+        }
+      }
+      const visibleNames: string[] = arr.map((one: AdminProject): string => one.name);
+      const globalOrder: string[] = want === '支出' ? visibleNames.concat(others) : others.concat(visibleNames);
+      await CategoryStore.getInstance().setProjectOrder(globalOrder);
+      this.applySavedOrder();
+      this.version++;
+    } finally {
+      this.busy = false;
     }
-    const visibleNames: string[] = arr.map((one: AdminProject): string => one.name);
-    const globalOrder: string[] = want === '支出' ? visibleNames.concat(others) : others.concat(visibleNames);
-    await CategoryStore.getInstance().setProjectOrder(globalOrder);
-    this.applySavedOrder();
-    this.version++;
   }
 
   /** 明细上移/下移：在项目内交换位置并持久化该项目下的明细顺序 */
   private async moveDetail(p: AdminProject, d: AdminDetail, delta: number): Promise<void> {
     if (this.busy) {
+      this.toast('操作进行中，请稍候');
       return;
     }
-    const idx: number = p.details.findIndex((one: AdminDetail): boolean => one.id === d.id);
-    const target: number = idx + delta;
-    if (idx < 0 || target < 0 || target >= p.details.length) {
-      return;
+    this.busy = true;
+    try {
+      const idx: number = p.details.findIndex((one: AdminDetail): boolean => one.id === d.id);
+      const target: number = idx + delta;
+      if (idx < 0 || target < 0 || target >= p.details.length) {
+        return;
+      }
+      const arr: AdminDetail[] = p.details.slice();
+      const tmp: AdminDetail = arr[idx];
+      arr[idx] = arr[target];
+      arr[target] = tmp;
+      const names: string[] = arr.map((one: AdminDetail): string => one.name);
+      await CategoryStore.getInstance().setDetailOrder(p.name, names);
+      this.applySavedOrder();
+      this.version++;
+    } finally {
+      this.busy = false;
     }
-    const arr: AdminDetail[] = p.details.slice();
-    const tmp: AdminDetail = arr[idx];
-    arr[idx] = arr[target];
-    arr[target] = tmp;
-    const names: string[] = arr.map((one: AdminDetail): string => one.name);
-    await CategoryStore.getInstance().setDetailOrder(p.name, names);
-    this.applySavedOrder();
-    this.version++;
   }
 
   private filteredProjects(): AdminProject[] {
@@ -565,6 +577,39 @@ export struct CategoryAdminContent {
     return names;
   }
 
+  /** 明细下拉只给当前收支类型的项目（flag 数据就在 allProjects 里） */
+  private projectNamesForDetail(): string[] {
+    const want: string = this.flagWord();
+    const names: string[] = [];
+    for (const p of this.allProjects) {
+      if (p.flag === want) {
+        names.push(p.name);
+      }
+    }
+    return names;
+  }
+
+  /** 找到某条明细所属的项目名（编辑明细且未改项目时用） */
+  private projectOfDetail(detailId: number): string {
+    for (const p of this.allProjects) {
+      for (const d of p.details) {
+        if (d.id === detailId) {
+          return p.name;
+        }
+      }
+    }
+    return '';
+  }
+
+  private projectByName(name: string): AdminProject | null {
+    for (const p of this.allProjects) {
+      if (p.name === name) {
+        return p;
+      }
+    }
+    return null;
+  }
+
   private existsProjectId(id: number): boolean {
     for (const p of this.allProjects) {
       if (p.id === id) {
@@ -581,15 +626,29 @@ export struct CategoryAdminContent {
     this.errorMsg = '';
     const client: NocoClient | null = this.makeClient();
     if (client === null) {
-      this.allProjects = [];
-      this.isLoading = false;
-      this.errorMsg = '未配置同步服务器，请先到「设置 → 数据同步」填写地址与 API Key';
+      if (showLoading) {
+        // 首屏加载：清列表并显示错误页
+        this.allProjects = [];
+        this.isLoading = false;
+        this.errorMsg = '未配置同步服务器，请先到「设置 → 数据同步」填写地址与 API Key';
+      } else {
+        // 后台刷新：保留旧数据，只提示，不换成错误页
+        this.toast('未配置同步服务器，已保留旧数据');
+        console.error('分类后台刷新失败：未配置同步服务器');
+      }
       return;
     }
     try {
       const res: AdminTreeResult = await client.adminTree();
       if (!res.ok) {
-        this.errorMsg = res.error.length > 0 ? res.error : '加载分类失败';
+        const msg: string = res.error.length > 0 ? res.error : '加载分类失败';
+        if (showLoading) {
+          this.errorMsg = msg;
+        } else {
+          // 后台刷新失败：保留旧数据，只提示
+          this.toast('刷新失败，已保留旧数据');
+          console.error(`分类后台刷新失败：${msg}`);
+        }
       } else {
         this.allProjects = res.projects;
         // 应用本地手动排序（服务端顺序作为新项的默认顺序）
@@ -601,7 +660,12 @@ export struct CategoryAdminContent {
       }
     } catch (e) {
       const err = e as Error;
-      this.errorMsg = `加载分类失败：${err.message}`;
+      if (showLoading) {
+        this.errorMsg = `加载分类失败：${err.message}`;
+      } else {
+        this.toast('刷新失败，已保留旧数据');
+        console.error(`分类后台刷新失败：${err.message}`);
+      }
     } finally {
       this.isLoading = false;
     }
@@ -653,7 +717,7 @@ export struct CategoryAdminContent {
         initialName: name,
         initialFlag: flag,
         initialProject: project,
-        projectNames: this.allProjectNames(),
+        projectNames: this.projectNamesForDetail(),
         onConfirm: (n: string, f: string, pj: string, done?: (ok: boolean) => void): void => {
           this.submitForm(mode, n, f, pj, done);
         },
@@ -715,6 +779,39 @@ export struct CategoryAdminContent {
     if (this.busy) {
       done?.(false);
       return;
+    }
+    // 本地重名校验（发请求前，大小写不敏感；编辑时排除自己）：
+    // 与服务端返回的明细重名错误用同一个确认弹窗展示，避免 toast 一闪而过。
+    const dupName: string = name.trim().toLowerCase();
+    if (mode === AdminFormMode.CreateProject || mode === AdminFormMode.EditProject) {
+      for (const p of this.allProjects) {
+        if (p.id !== this.editingId && p.name.trim().toLowerCase() === dupName) {
+          this.openConfirm('保存失败', `已存在同名项目「${name.trim()}」`, '知道了', (): void => {
+          });
+          done?.(false);
+          return;
+        }
+      }
+    } else {
+      // 明细重名范围是「项目 + 明细」；未改项目时按编辑中的明细原属项目算
+      const targetName: string = project.length > 0 ? project : this.projectOfDetail(this.editingId);
+      const target: AdminProject | null = targetName.length > 0 ? this.projectByName(targetName) : null;
+      if (target !== null) {
+        // 明细所属项目的收支 flag 必须与所选收支一致（下拉已按当前类型过滤，这里是兜底校验）
+        if (target.flag !== flag) {
+          this.toast('明细所属项目与收支类型不一致');
+          done?.(false);
+          return;
+        }
+        for (const d of target.details) {
+          if (d.id !== this.editingId && d.name.trim().toLowerCase() === dupName) {
+            this.openConfirm('保存失败', `项目「${target.name}」下已有明细「${name.trim()}」`, '知道了', (): void => {
+            });
+            done?.(false);
+            return;
+          }
+        }
+      }
     }
     const client: NocoClient | null = this.makeClient();
     if (client === null) {

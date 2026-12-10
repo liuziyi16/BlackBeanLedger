@@ -1,7 +1,11 @@
 import { router, promptAction } from '@kit.ArkUI';
+import { preferences } from '@kit.ArkData';
+import { common } from '@kit.AbilityKit';
 import { Record } from '../model/RecordModel';
 import { RecordDatabase } from '../database/RecordDatabase';
 import { DateUtil } from '../utils/DateUtil';
+import { BudgetPreferences } from '../utils/BudgetPreferences';
+import { HERO_CARD_HEIGHT, RADIUS_CARD_LARGE } from '../styles/DesignTokens';
 import { getCategoryIcon, categoryLabel } from '../constants/CategoryConstants';
 import { AddRecordContent } from './AddRecordPage';
 import { StatsContent } from './StatsPage';
@@ -82,11 +86,17 @@ struct Index {
   @State monthlyIncome: number = 0;
   @State monthlyExpense: number = 0;
   @State monthlyBalance: number = 0;
+  /** 本月预算（元，0 = 未设置，从 app_settings 读；>0 时统计卡片显示预算进度条） */
+  @State monthlyBudget: number = 0;
   /** 统计卡片数字滚动动画的显示值（真实值仍用 monthlyXxx） */
   @State animBalance: number = 0;
   @State animIncome: number = 0;
   @State animExpense: number = 0;
   private countTimer: number = -1;
+  /** 搜索防抖定时器（约 250ms，见 buildSearchBar 的 onChange） */
+  private searchTimer: number = -1;
+  /** 最近一次 loadData 开始的时间戳：aboutToAppear 与 onPageShow 首秀连续触发时只加载一次 */
+  private lastLoadStartMs: number = 0;
   /** 统计卡片当前展示的年月（左右箭头切换） */
   @State statYear: number = 0;
   @State statMonth: number = 0;
@@ -95,6 +105,8 @@ struct Index {
   /** 上方统计卡片是否折叠（标题栏的折叠按钮常驻，保证可再次展开） */
   @State isTopCollapsed: boolean = false;
   @State isRefreshing: boolean = false;
+  /** 手指正在下拉（下拉提示文案的显示开关，松手/刷新后复位） */
+  @State isPulling: boolean = false;
   /**
    * 下拉手势追踪：区分「轻拉=刷本地」与「大幅下拉并保持≥2秒=同步服务端」。
    * pullMaxDelta 记录本次手势最大下拉像素；PULL_DEEP_DISTANCE 为深拉阈值，真机可在源码顶部调。
@@ -159,6 +171,8 @@ struct Index {
   @State detailSummary: string = '全部明细';
 
   private db: RecordDatabase = RecordDatabase.getInstance();
+  /** 隐藏金额开关的持久化存储（复用 app_settings，与 ThemePreferences / BudgetPreferences 同库） */
+  private settingsStore: preferences.Preferences | null = null;
   private dataSource: RecordGroupDataSource = new RecordGroupDataSource();
   private listScroller: Scroller = new Scroller();
   private tabsController: TabsController = new TabsController();
@@ -243,16 +257,35 @@ struct Index {
       customStyle: true,
       cornerRadius: 16
     });
+    this.loadHideAmountPref();
     this.loadData();
   }
 
   onPageShow(): void {
-    this.loadData();
+    // aboutToAppear 刚调过 loadData（1 秒内）就不再重复加载；超过 1 秒才补一次
+    // （首次进页面时 aboutToAppear 与 onPageShow 连续触发，靠 lastLoadStartMs 去重）
+    if (Date.now() - this.lastLoadStartMs >= 1000) {
+      this.loadData();
+    }
     this.startPoll();
   }
 
   onPageHide(): void {
     this.stopPoll();
+    // 停掉数字滚动、同步横幅自动隐藏与搜索防抖，避免切后台/跳详情页后继续刷 @State
+    if (this.countTimer >= 0) {
+      clearInterval(this.countTimer);
+      this.countTimer = -1;
+    }
+    if (this.syncBannerTimer >= 0) {
+      clearTimeout(this.syncBannerTimer);
+      this.syncBannerTimer = -1;
+    }
+    if (this.searchTimer >= 0) {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = -1;
+    }
+    this.isPulling = false;
   }
 
   /**
@@ -277,6 +310,40 @@ struct Index {
       clearInterval(this.pollTimer);
       this.pollTimer = -1;
     }
+  }
+
+  /** 读 app_settings 里的 hide_amount，恢复上次的隐藏金额开关（读不到就保持默认可见） */
+  private async loadHideAmountPref(): Promise<void> {
+    try {
+      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      this.settingsStore = await preferences.getPreferences(ctx, 'app_settings');
+      this.hideAmount = (this.settingsStore.getSync('hide_amount', false) as boolean) ?? false;
+    } catch (e) {
+      // 偏好读取失败不影响首页展示
+    }
+  }
+
+  /** 切换隐藏金额开关并持久化 */
+  private toggleHideAmount(): void {
+    this.hideAmount = !this.hideAmount;
+    this.settingsStore?.put('hide_amount', this.hideAmount).then(() => {
+      this.settingsStore?.flush();
+    }).catch(() => {
+      // 写入失败不影响本次切换
+    });
+  }
+
+  /** 预算已用百分比（0-100，向下取整；未设置预算返回 0） */
+  private budgetUsedPct(): number {
+    if (this.monthlyBudget <= 0) {
+      return 0;
+    }
+    return Math.min(100, Math.floor(this.monthlyExpense / this.monthlyBudget * 100));
+  }
+
+  /** 预算剩余额度（不低于 0） */
+  private budgetRemain(): number {
+    return Math.max(0, this.monthlyBudget - this.monthlyExpense);
   }
 
   async onRecordSaved(): Promise<void> {
@@ -351,11 +418,19 @@ struct Index {
 
   /** 加载统计数据与记录列表 */
   async loadData(): Promise<void> {
+    // 记录本次加载开始时间，供 onPageShow 去重（首秀时 aboutToAppear 与 onPageShow 连续触发只加载一次）
+    this.lastLoadStartMs = Date.now();
     try {
-      const currentYM = DateUtil.getCurrentYearMonth();
-      this.statYear = currentYM.year;
-      this.statMonth = currentYM.month;
-      await this.loadMonthStats(currentYM.year, currentYM.month);
+      // 首次加载才用当前年月初始化；之后保留用户用箭头切到的月份，
+      // 避免轮询/保存/切页签回来把月份打回当月
+      if (this.statYear === 0 || this.statMonth === 0) {
+        const currentYM = DateUtil.getCurrentYearMonth();
+        this.statYear = currentYM.year;
+        this.statMonth = currentYM.month;
+      }
+      await this.loadMonthStats(this.statYear, this.statMonth);
+      // 预算随首页数据一起刷新（未设置时为 0，卡片不显示预算条）
+      this.monthlyBudget = BudgetPreferences.getInstance().getBudgetSync();
 
       this.allRecords = await this.db.getAllRecords();
       this.refreshDatePickers();
@@ -546,13 +621,14 @@ struct Index {
       const err = e as Error;
       this.showSyncBanner(3, `❌ 同步失败：${err.message}`, 6000);
       promptAction.showToast({ message: `同步失败：${err.message}`, duration: 2500 });
-      await this.loadData();
+      // 同步失败不再重复 loadData：列表保留旧数据即可，成功路径已在 try 里刷过本地数据
     } finally {
       // 复位手势追踪，避免下次轻拉误判为深拉
       this.pullStartTime = 0;
       this.pullStartY = 0;
       this.pullMaxDelta = 0;
       this.pullLastMoveTime = 0;
+      this.isPulling = false;
       setTimeout(() => {
         this.isRefreshing = false;
       }, 400);
@@ -570,6 +646,19 @@ struct Index {
 
   /** 打开日期选择器（自绘弹窗，只用 DatePicker 基础组件，无 API 版本风险） */
   private openDatePicker(): void {
+    // 每次打开前用当前选中日期重建控制器，避免弹窗初值停留在首次打开时的日期
+    this.dateDialogController = new CustomDialogController({
+      builder: DatePickDialog({
+        initial: this.selectedDate.length > 0 ? this.toDate(this.selectedDate) : new Date(),
+        onAccept: (d: Date) => {
+          this.jumpToDate(d);
+        }
+      }),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      customStyle: true,
+      cornerRadius: 16
+    });
     this.dateDialogController.open();
   }
 
@@ -604,6 +693,16 @@ struct Index {
             // 顶部：可点日期 + 搜索 + 设置
             this.buildTitleBar();
 
+            // 下拉提示：手指正在下拉时提示“下拉并保持 2 秒可同步服务端”
+            if (this.isPulling && !this.isRefreshing) {
+              Text('继续下拉并保持 2 秒，可同步服务端数据')
+                .fontSize(11)
+                .fontColor($r('app.color.text_secondary'))
+                .width('100%')
+                .textAlign(TextAlign.Center)
+                .padding({ bottom: 4 });
+            }
+
             // 同步状态栏（仅深拉同步时出现：拉取中 / 完成条数 / 失败原因）
             if (this.syncBannerKind > 0) {
               this.buildSyncBanner();
@@ -635,6 +734,8 @@ struct Index {
                     this.buildEmptyState();
                   }
                 }
+                // 分组 key 只用 datePart（稳定）：selectedDate / dataVersion 变化不再重建整组，
+                // 分组头高亮由 buildGroupHeader 内部读 @State selectedDate 驱动
                 LazyForEach(this.dataSource, (group: RecordGroup, groupIndex: number) => {
                   ListItemGroup({ header: this.buildGroupHeader(group.dateLabel, group.datePart) }) {
                     ForEach(group.records, (record: Record, recordIndex: number) => {
@@ -653,14 +754,14 @@ struct Index {
                   .borderRadius(20)
                   .margin({ left: 12, right: 12, bottom: 12 })
                   .shadow({ radius: 12, color: $r('app.color.shadow_color'), offsetY: 4 })
-                }, (group: RecordGroup, groupIndex: number) =>
-                    `${this.dataVersion}_${groupIndex}_${group.datePart}_${this.selectedDate}`)
+                }, (group: RecordGroup, groupIndex: number) => group.datePart)
               }
               .width('100%')
               .layoutWeight(1)
               // 底部留白，避免最后一条记录被悬浮胶囊导航遮挡
               .padding({ bottom: 70 })
-              .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 76 })
+              // 分隔线起点对齐行内文字（16 边距 + 40 图标 + 12 间距 = 68）
+              .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 68 })
             }
             .onRefreshing(() => {
               this.onRefresh();
@@ -677,6 +778,23 @@ struct Index {
                 if (delta > this.pullMaxDelta) {
                   this.pullMaxDelta = delta;
                 }
+                // 下拉超过 30px 才亮提示，避免轻微触碰就闪文案（只在 false→true 时赋值，少刷 @State）
+                if (delta > 30 && !this.isPulling) {
+                  this.isPulling = true;
+                }
+              } else if (event.type === TouchType.Cancel) {
+                // 手势被取消（不会触发刷新）：直接复位全部手势追踪量
+                this.pullStartTime = 0;
+                this.pullStartY = 0;
+                this.pullMaxDelta = 0;
+                this.pullLastMoveTime = 0;
+                this.isPulling = false;
+              } else if (event.type === TouchType.Up) {
+                // 松手：只复位 pullStartTime 标记手势结束；pullMaxDelta / pullLastMoveTime
+                // 留给随后触发的 onRefresh 做深拉判定（onRefresh 的 finally 会统一复位），
+                // 这里先清掉会让深拉永远判不上
+                this.pullStartTime = 0;
+                this.isPulling = false;
               }
             })
             .refreshOffset(64)
@@ -723,9 +841,13 @@ struct Index {
       // 手指左右滑动页签时同步当前索引，保证悬浮导航高亮跟随
       .onChange((index: number) => {
         this.currentTabIndex = index;
-        // 切回明细页时重播数字滚动，并重建筛选下拉以同步分类页刚改过的排序
+        // 切回明细页时重播数字滚动（仅统计值变了才重播），并重建筛选下拉以同步分类页刚改过的排序；
+        // 注意：这里不做全量 loadData，避免切页签把月份打回当月、重复查库
         if (index === 0) {
-          this.animateCardNumbers();
+          if (this.animBalance !== this.monthlyBalance ||
+            this.animIncome !== this.monthlyIncome || this.animExpense !== this.monthlyExpense) {
+            this.animateCardNumbers();
+          }
           this.rebuildProjectOptions();
           this.rebuildDetailOptions();
         }
@@ -1134,7 +1256,14 @@ struct Index {
         .padding({ left: 16, right: 16 })
         .onChange((v: string) => {
           this.searchText = v;
-          this.applyFilter();
+          // 防抖：连续输入时停顿 250ms 后再过滤一次，避免每敲一个字都全量分组
+          if (this.searchTimer >= 0) {
+            clearTimeout(this.searchTimer);
+          }
+          this.searchTimer = setTimeout(() => {
+            this.searchTimer = -1;
+            this.applyFilter();
+          }, 250);
         });
 
       // 第一行筛选：年 / 月 / 日 + 收支类型
@@ -1609,11 +1738,11 @@ struct Index {
   @Builder
   buildStatsCard() {
     Stack() {
-      // aurora 底色：紫墨 -> 深墨
+      // aurora 底色：紫墨 -> 深墨（有预算时卡片加高 40，给预算进度条留位置）
       Column()
         .width('100%')
-        .height(208)
-        .borderRadius(24)
+        .height(this.monthlyBudget > 0 ? HERO_CARD_HEIGHT + 40 : HERO_CARD_HEIGHT)
+        .borderRadius(RADIUS_CARD_LARGE)
         .linearGradient({
           direction: GradientDirection.RightBottom,
           colors: [[$r('app.color.dark_card_gradient_start'), 0], [$r('app.color.dark_card_background'), 0.6], ['#12121F', 1]]
@@ -1678,7 +1807,7 @@ struct Index {
           .width(30).height(30)
           .backgroundColor($r('app.color.divider_on_dark'))
           .attributeModifier(new GlassIcon())
-          .onClick(() => { this.hideAmount = !this.hideAmount; });
+          .onClick(() => { this.toggleHideAmount(); });
         }
         .width('100%')
         .margin({ bottom: 12 });
@@ -1733,14 +1862,40 @@ struct Index {
           .margin({ left: 10 });
         }
         .width('100%');
+
+        // 本月预算进度（设置了预算才显示；超预算用红，否则用绿；隐藏金额时只遮金额不遮百分比）
+        if (this.monthlyBudget > 0) {
+          Column() {
+            Text(`本月预算 ¥${this.hideAmount ? '****' : this.formatAmount(this.monthlyBudget)} · 已用 ${this.budgetUsedPct()}% / 剩余 ¥${this.hideAmount ? '****' : this.formatAmount(this.budgetRemain())}`)
+              .fontSize(11)
+              .fontColor($r('app.color.text_on_dark_secondary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis });
+            Row() {
+              Row()
+                .width(`${this.budgetUsedPct()}%`)
+                .height(6)
+                .borderRadius(3)
+                .backgroundColor(this.monthlyExpense > this.monthlyBudget ?
+                  $r('app.color.expense_red') : $r('app.color.income_green'));
+            }
+            .width('100%')
+            .height(6)
+            .borderRadius(3)
+            .backgroundColor($r('app.color.divider_on_dark'))
+            .margin({ top: 6 });
+          }
+          .width('100%')
+          .margin({ top: 12 });
+        }
       }
       .width('100%')
-      .height(208)
+      .height(this.monthlyBudget > 0 ? HERO_CARD_HEIGHT + 40 : HERO_CARD_HEIGHT)
       .padding({ left: 20, right: 20, top: 18, bottom: 16 });
     }
     .width('100%')
     .padding({ left: 16, right: 16, bottom: 12 })
-    .borderRadius(24)
+    .borderRadius(RADIUS_CARD_LARGE)
     .clip(true)
     .shadow({ radius: 16, color: '#3317171C', offsetY: 6 })
   }
@@ -1821,7 +1976,8 @@ struct Index {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1);
 
-      Text(`${record.type === 'expense' ? '-' : '+'}¥${record.amount.toFixed(2)}`)
+      Text(this.hideAmount ? '¥ ****' :
+        `${record.type === 'expense' ? '-' : '+'}¥${record.amount.toFixed(2)}`)
         .fontSize(17)
         .fontWeight(FontWeight.Bold)
         .fontColor(record.type === 'expense' ?

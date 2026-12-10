@@ -73,6 +73,22 @@ export struct CustomKeypad {
   // ==================== 键盘事件处理 ====================
 
   private onDigit(digit: string): void {
+    // 表达式总长上限 12，避免无限输入；每段数字最多 2 位小数（与 onDecimal 同一套分段规则）
+    if (this.expression.length >= 12) {
+      return;
+    }
+    let lastOpIndex: number = -1;
+    for (let i: number = this.expression.length - 1; i >= 0; i--) {
+      if (this.expression[i] === '+' || this.expression[i] === '-') {
+        lastOpIndex = i;
+        break;
+      }
+    }
+    const currentNum: string = this.expression.substring(lastOpIndex + 1);
+    const dotAt: number = currentNum.indexOf('.');
+    if (dotAt >= 0 && currentNum.length - dotAt - 1 >= 2) {
+      return;
+    }
     this.expression += digit;
     this.updatePreview();
   }
@@ -131,6 +147,10 @@ export struct CustomKeypad {
       return;
     }
     const result = this.evaluate(expr);
+    // 负数结果不提交：不调 onComplete、表达式保持原样（组件无 toast 导入，不在此处弹提示）
+    if (result < 0) {
+      return;
+    }
     this.onComplete?.(result);
   }
 

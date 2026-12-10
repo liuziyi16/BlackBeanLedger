@@ -40,6 +40,7 @@ export class SyncConfig {
   private static readonly K_LAST_MSG: string = 'last_sync_msg';
   private static readonly K_REV: string = 'last_rev';
   private static readonly K_SERVERS: string = 'servers';
+  private static readonly K_ACTIVE_INDEX: string = 'active_index';
 
   private servers: ServerEntry[] = [];
   private activeIndex: number = 0;
@@ -71,7 +72,13 @@ export class SyncConfig {
       return;
     }
     this.initTask = this.doInit(context);
-    await this.initTask;
+    try {
+      await this.initTask;
+    } catch (e) {
+      // 初始化失败时清掉缓存任务，下次 init() 可以重试（否则永远卡在失败的 Promise 上）
+      this.initTask = null;
+      throw new Error(`SyncConfig init failed: ${String(e)}`);
+    }
   }
 
   private async doInit(context: common.Context): Promise<void> {
@@ -108,6 +115,9 @@ export class SyncConfig {
         }];
       }
     }
+    // 恢复上次选中的服务器（越界时回落到 0）
+    const savedIndex: number = (await this.store.get(SyncConfig.K_ACTIVE_INDEX, 0)) as number;
+    this.activeIndex = savedIndex >= 0 && savedIndex < this.servers.length ? savedIndex : 0;
     this.loaded = true;
   }
 
@@ -133,13 +143,36 @@ export class SyncConfig {
     return false;
   }
 
+  /**
+   * 当前选中的服务器；选中项没配好（地址/key 为空）时退回第一台配好的，
+   * 避免选路切到一台空配置后所有请求都拿空地址去建 client。
+   * isReady 的含义不变：仍以「至少一台配好」为准。
+   */
+  private getActiveServer(): ServerEntry | null {
+    if (this.activeIndex >= 0 && this.activeIndex < this.servers.length) {
+      const cur: ServerEntry = this.servers[this.activeIndex];
+      if (cur.url.length > 0 && cur.key.length > 0) {
+        return cur;
+      }
+    }
+    for (const s of this.servers) {
+      if (s.url.length > 0 && s.key.length > 0) {
+        return s;
+      }
+    }
+    return this.activeIndex >= 0 && this.activeIndex < this.servers.length ?
+      this.servers[this.activeIndex] : null;
+  }
+
   /** 当前选中的服务器（ServerSelector 通过 setActiveIndex 切换） */
   getServerUrl(): string {
-    return this.activeIndex < this.servers.length ? this.servers[this.activeIndex].url : '';
+    const s: ServerEntry | null = this.getActiveServer();
+    return s !== null ? s.url : '';
   }
 
   getApiKey(): string {
-    return this.activeIndex < this.servers.length ? this.servers[this.activeIndex].key : '';
+    const s: ServerEntry | null = this.getActiveServer();
+    return s !== null ? s.key : '';
   }
 
   getServers(): ServerEntry[] {
@@ -150,10 +183,19 @@ export class SyncConfig {
     return this.activeIndex;
   }
 
-  /** 由选路服务设置当前使用的服务器索引 */
+  /** 由选路服务设置当前使用的服务器索引（切换后立即持久化，下次启动恢复） */
   setActiveIndex(index: number): void {
     if (index >= 0 && index < this.servers.length) {
       this.activeIndex = index;
+      // fire-and-forget：写失败不影响本次使用，下次 saveServers 还会再写一次
+      if (this.store) {
+        const store: preferences.Preferences = this.store;
+        store.put(SyncConfig.K_ACTIVE_INDEX, index).then(() => {
+          return store.flush();
+        }).catch(() => {
+          // 持久化失败忽略
+        });
+      }
     }
   }
 
@@ -174,6 +216,7 @@ export class SyncConfig {
       return;
     }
     await this.store.put(SyncConfig.K_SERVERS, JSON.stringify(this.servers));
+    await this.store.put(SyncConfig.K_ACTIVE_INDEX, this.activeIndex);
     await this.store.flush();
   }
 
@@ -289,7 +332,11 @@ export class SyncConfig {
     if (!this.store) {
       return;
     }
-    await this.store.put(SyncConfig.K_LAST_AT, Date.now());
+    // 只有成功才更新上次同步时间；失败只写失败信息，
+    // 否则「上次同步」会显示成失败时刻，quickSync 还可能误判成已同步过
+    if (ok) {
+      await this.store.put(SyncConfig.K_LAST_AT, Date.now());
+    }
     await this.store.put(SyncConfig.K_LAST_MSG, (ok ? '✓ ' : '✗ ') + msg);
     await this.store.flush();
   }
