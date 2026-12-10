@@ -6,6 +6,7 @@ import { NocoClient, ListResult, PushItem, PushResult, RemoteRecord, PushItemRes
 import { CategoryStore } from './CategoryStore';
 import { ServerSelector } from './ServerSelector';
 import { normalizeCategory } from '../constants/CategoryConstants';
+import { DateUtil } from '../utils/DateUtil';
 
 /** 一次同步的结果 */
 export interface SyncResult {
@@ -107,12 +108,21 @@ export class SyncService {
       }
       if (delItems.length > 0) {
         const pr: PushResult = await client.push(delItems);
+        const seen: string[] = [];
         for (const r of pr.results) {
+          seen.push(r.client_uuid);
           if (r.action === 'deleted' || r.action === 'noop') {
             await this.db.clearPendingDelete(r.client_uuid);
             pushed++;
           } else {
             problems.push(`删除 ${r.client_uuid} 失败`);
+          }
+        }
+        // 对账：服务端没回执的删除项不清除待删标记（下次再推），并计入问题
+        for (const item of delItems) {
+          if (seen.indexOf(item.client_uuid) < 0) {
+            problems.push(`删除 ${item.client_uuid} 无回执`);
+            skipped++;
           }
         }
       }
@@ -139,7 +149,9 @@ export class SyncService {
           }
           const pr: PushResult = await client.push(items);
           // 按 uuid 回查本地 id
+          const seen: string[] = [];
           for (const res of pr.results as PushItemResult[]) {
+            seen.push(res.client_uuid);
             if (res.action === 'inserted' || res.action === 'updated') {
               const remoteId: number = res.remote_id !== undefined ? res.remote_id : 0;
               const local: Record | null = await this.db.getRecordByUuid(res.client_uuid);
@@ -154,6 +166,13 @@ export class SyncService {
               }
             }
           }
+          // 对账：服务端没回执的项不算推送成功，下次还会再推
+          for (const item of items) {
+            if (seen.indexOf(item.client_uuid) < 0) {
+              problems.push(`推送 ${item.client_uuid} 无回执`);
+              skipped++;
+            }
+          }
         }
       }
 
@@ -161,12 +180,15 @@ export class SyncService {
       const months: string[] = full ? [] : this.nowKey();
       if (full) {
         const all: ListResult = await client.list('');
-        pulled += await this.applyRemote(all.records);
-        skipped += 0;
+        const res = await this.applyRemote(all.records);
+        pulled += res.pulled;
+        skipped += res.skipped;
       } else {
         for (const m of months) {
           const one: ListResult = await client.list(m);
-          pulled += await this.applyRemote(one.records);
+          const res = await this.applyRemote(one.records);
+          pulled += res.pulled;
+          skipped += res.skipped;
         }
       }
 
@@ -227,20 +249,39 @@ export class SyncService {
     }
   }
 
-  /** 把远端记录合并进本地，返回写入条数 */
-  private async applyRemote(recs: RemoteRecord[]): Promise<number> {
-    let n: number = 0;
+  /** 把远端记录合并进本地，返回写入条数与跳过条数 */
+  private async applyRemote(recs: RemoteRecord[]): Promise<{ pulled: number; skipped: number }> {
+    let pulled: number = 0;
+    let skipped: number = 0;
     if (recs === undefined || recs === null) {
-      return 0;
+      return { pulled: pulled, skipped: skipped };
     }
     for (const r of recs) {
       const uuid: string = r.client_uuid !== undefined && r.client_uuid !== null ? r.client_uuid : '';
       const rid: number = r.remote_id !== undefined && r.remote_id !== null ? r.remote_id : 0;
       if (uuid.length === 0 && rid <= 0) {
         // 既无幂等键又无远端 ID，无法定位，跳过
+        skipped++;
         continue;
       }
-      const type: 'income' | 'expense' = r.type === 'income' ? 'income' : 'expense';
+      // 远端脏数据直接跳过，不入库、不把坏类型强行转成支出
+      if (r.type !== 'income' && r.type !== 'expense') {
+        skipped++;
+        continue;
+      }
+      if (typeof r.amount !== 'number' || !Number.isFinite(r.amount)) {
+        skipped++;
+        continue;
+      }
+      if (typeof r.timestamp !== 'number' || !Number.isFinite(r.timestamp)) {
+        skipped++;
+        continue;
+      }
+      if (r.date === undefined || r.date === null || !DateUtil.isValidDateTime(r.date)) {
+        skipped++;
+        continue;
+      }
+      const type: 'income' | 'expense' = r.type;
       const payload: InsertRecord = new InsertRecord();
       payload.amount = r.amount;
       payload.type = type;
@@ -258,10 +299,12 @@ export class SyncService {
       payload.dirty = false;
       const action: string = await this.db.upsertFromRemote(uuid, r.remote_id, payload);
       if (action !== 'skipped') {
-        n++;
+        pulled++;
+      } else {
+        skipped++;
       }
     }
-    return n;
+    return { pulled: pulled, skipped: skipped };
   }
 
   /** 首次配置好之后的全量同步 */

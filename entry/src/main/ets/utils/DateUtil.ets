@@ -53,7 +53,13 @@ export class DateUtil {
     }
     const parts: string[] = datePart.split('-');
     if (parts.length === 3) {
-      return `${parseInt(parts[0])}年${parseInt(parts[1])}月${parseInt(parts[2])}日`;
+      const y: number = parseInt(parts[0]);
+      const m: number = parseInt(parts[1]);
+      const d: number = parseInt(parts[2]);
+      // 残缺/非法日期不拼出 "NaN年NaN月NaN日"，原样返回
+      if (!Number.isNaN(y) && !Number.isNaN(m) && !Number.isNaN(d)) {
+        return `${y}年${m}月${d}日`;
+      }
     }
     return dateStr;
   }
@@ -97,13 +103,46 @@ export class DateUtil {
   }
 
   /**
+   * 严格解析 "YYYY-MM-DD HH:mm"（本地时间）。
+   * 格式不对、月份/日期/时分越界、或不存在的日期（如 2 月 30 日）都返回 null。
+   */
+  static parseDateTime(str: string): Date | null {
+    if (str === undefined || str === null) {
+      return null;
+    }
+    const m: RegExpMatchArray | null = str.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/);
+    if (m === null) {
+      return null;
+    }
+    const year: number = parseInt(m[1], 10);
+    const month: number = parseInt(m[2], 10);
+    const day: number = parseInt(m[3], 10);
+    const hours: number = parseInt(m[4], 10);
+    const minutes: number = parseInt(m[5], 10);
+    if (month < 1 || month > 12 || day < 1 || day > 31 || hours > 23 || minutes > 59) {
+      return null;
+    }
+    // new Date 会把 2 月 30 日自动进位成 3 月 2 日，用回读校验挡掉
+    const date: Date = new Date(year, month - 1, day, hours, minutes);
+    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day ||
+      date.getHours() !== hours || date.getMinutes() !== minutes) {
+      return null;
+    }
+    return date;
+  }
+
+  /** 是否为合法的 "YYYY-MM-DD HH:mm" */
+  static isValidDateTime(str: string): boolean {
+    return DateUtil.parseDateTime(str) !== null;
+  }
+
+  /**
    * 将日期时间字符串转为时间戳（毫秒）
+   * 非法输入返回 NaN（调用方需自行处理，见 AddRecordPage 的校验）
    */
   static getTimestamp(dateStr: string): number {
-    // 将 "YYYY-MM-DD HH:mm" 转为 ISO 格式以便解析
-    const normalized: string = dateStr.replace(' ', 'T') + ':00';
-    const date: Date = new Date(normalized);
-    return date.getTime();
+    const date: Date | null = DateUtil.parseDateTime(dateStr);
+    return date === null ? NaN : date.getTime();
   }
 
   /**

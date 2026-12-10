@@ -5,6 +5,7 @@ import { RecordDatabase } from '../database/RecordDatabase';
 import { DateUtil } from '../utils/DateUtil';
 import { getCategoriesByType, CategoryItem, categoryLabel } from '../constants/CategoryConstants';
 import { GlassIcon } from '../styles/GlassButton';
+import { RADIUS_CARD_LARGE } from '../styles/DesignTokens';
 
 /** 统计维度 */
 type StatDimension = 'year' | 'month' | 'day';
@@ -95,6 +96,15 @@ export struct StatsContent {
   onPageShow(): void {
     this.updateCanvasColor();
     this.loadStats();
+  }
+
+  onPageHide(): void {
+    // 页面切后台/跳详情页时停掉数字滚动，避免继续刷 @State
+    // （loadStats 里画环形图的 setTimeout 是匿名的、无 id，按原样保留）
+    if (this.countTimer >= 0) {
+      clearInterval(this.countTimer);
+      this.countTimer = -1;
+    }
   }
 
   /** 根据当前深浅模式更新 Canvas 使用的颜色值 */
@@ -360,7 +370,6 @@ export struct StatsContent {
 
     const stats: CategoryStat[] = [];
     const expenseCategories: CategoryItem[] = getCategoriesByType('expense');
-    let colorIndex: number = 0;
 
     categoryMap.forEach((amount: number, category: string) => {
       const catItem: CategoryItem | undefined = expenseCategories.find(c => c.name === category);
@@ -369,12 +378,14 @@ export struct StatsContent {
       stat.icon = catItem ? catItem.icon : '📋';
       stat.amount = amount;
       stat.percent = totalAll > 0 ? (amount / totalAll) * 100 : 0;
-      stat.color = RING_COLORS[colorIndex % RING_COLORS.length];
       stats.push(stat);
-      colorIndex++;
     });
 
     stats.sort((a: CategoryStat, b: CategoryStat) => b.amount - a.amount);
+    // 颜色按金额排行顺序分配（金额最大的拿第一个颜色），与环形图绘制顺序一致
+    stats.forEach((s: CategoryStat, i: number) => {
+      s.color = RING_COLORS[i % RING_COLORS.length];
+    });
     return stats;
   }
 
@@ -535,7 +546,7 @@ export struct StatsContent {
       Column()
         .width('100%')
         .height(112)
-        .borderRadius(24)
+        .borderRadius(RADIUS_CARD_LARGE)
         .linearGradient({
           direction: GradientDirection.BottomRight,
           colors: [[$r('app.color.dark_card_gradient_start'), 0], [$r('app.color.dark_card_background'), 0.6], ['#12121F', 1]]
@@ -599,7 +610,7 @@ export struct StatsContent {
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 8, bottom: 4 })
-    .borderRadius(24)
+    .borderRadius(RADIUS_CARD_LARGE)
     .clip(true)
     .shadow({ radius: 16, color: '#3317171C', offsetY: 6 });
   }
@@ -621,7 +632,7 @@ export struct StatsContent {
           Text('📊')
             .fontSize(48)
             .margin({ bottom: 8 });
-          Text('该周期暂无支出记录')
+          Text(this.isLoading ? '加载中…' : '该周期暂无支出记录')
             .fontSize(14)
             .fontColor($r('app.color.text_secondary'));
         }
@@ -683,7 +694,7 @@ export struct StatsContent {
         }, (stat: CategoryStat) => stat.name);
 
         if (this.categoryStats.length === 0) {
-          Text('暂无数据')
+          Text(this.isLoading ? '加载中…' : '暂无数据')
             .fontSize(14)
             .fontColor($r('app.color.text_secondary'))
             .width('100%')
@@ -769,10 +780,12 @@ export struct StatsContent {
 
   /** 格式化金额（千分位） */
   private formatAmount(amount: number): string {
-    const absStr: string = Math.abs(amount).toFixed(2);
-    const parts: string[] = absStr.split('.');
+    // 保留符号：结余为负时要显示负号（与 Index 的 formatAmount 一致）
+    const absAmount: number = Math.abs(amount);
+    const parts: string[] = absAmount.toFixed(2).split('.');
     parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-    return parts.join('.');
+    const sign: string = amount < 0 ? '-' : '';
+    return sign + parts.join('.');
   }
 }
 

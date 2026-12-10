@@ -115,24 +115,56 @@ export class RecordDatabase {
     }
   }
 
+  /**
+   * 写库前校验：金额必须有限且 >= 0，分类/日期非空，类型只能是 income/expense。
+   * 不合法直接抛错，调用方（记账页）会 catch 并 toast，不会把脏数据写进库。
+   */
+  private static validateRecord(record: InsertRecord): void {
+    if (!Number.isFinite(record.amount) || record.amount < 0) {
+      throw new Error('金额无效');
+    }
+    if (record.type !== 'income' && record.type !== 'expense') {
+      throw new Error('类型无效');
+    }
+    if (record.category === undefined || record.category === null ||
+      record.category.trim().length === 0) {
+      throw new Error('分类为空');
+    }
+    if (record.date === undefined || record.date === null || record.date.trim().length === 0) {
+      throw new Error('日期为空');
+    }
+  }
+
+  /** 远端下发的记录只做校验，不抛错：不合法返回 true，调用方记 'skipped' */
+  private static isInvalidRemote(payload: InsertRecord): boolean {
+    try {
+      RecordDatabase.validateRecord(payload);
+      return false;
+    } catch (e) {
+      return true;
+    }
+  }
+
   async insertRecord(record: InsertRecord): Promise<number> {
     if (!this.rdbStore) {
       throw new Error('数据库未初始化');
     }
-    const uuid: string = record.clientUuid.length > 0 ? record.clientUuid : this.newUuid();
-    const valueBucket: relationalStore.ValuesBucket = {
-      'amount': record.amount,
-      'type': record.type,
-      'category': record.category,
-      'note': record.note,
-      'detail': record.detail,
-      'date': record.date,
-      'timestamp': record.timestamp,
-      'client_uuid': uuid,
-      'remote_id': record.remoteId,
-      'dirty': 1
-    };
+    RecordDatabase.validateRecord(record);
     try {
+      const uuid: string = record.clientUuid !== undefined && record.clientUuid !== null &&
+        record.clientUuid.length > 0 ? record.clientUuid : this.newUuid();
+      const valueBucket: relationalStore.ValuesBucket = {
+        'amount': record.amount,
+        'type': record.type,
+        'category': record.category,
+        'note': record.note,
+        'detail': record.detail,
+        'date': record.date,
+        'timestamp': record.timestamp,
+        'client_uuid': uuid,
+        'remote_id': record.remoteId,
+        'dirty': 1
+      };
       const rowId: number = await this.rdbStore.insert(TABLE_NAME, valueBucket);
       console.info(`RecordDatabase: 插入记录成功, rowId=${rowId}`);
       return rowId;
@@ -146,6 +178,7 @@ export class RecordDatabase {
     if (!this.rdbStore) {
       throw new Error('数据库未初始化');
     }
+    RecordDatabase.validateRecord(record);
     const valueBucket: relationalStore.ValuesBucket = {
       'amount': record.amount,
       'type': record.type,
@@ -247,6 +280,11 @@ export class RecordDatabase {
     if (!this.rdbStore) {
       throw new Error('数据库未初始化');
     }
+    const stats: MonthStats = new MonthStats();
+    if (!Number.isInteger(month) || month < 1 || month > 12) {
+      // 月份非法：返回 0，不查库
+      return stats;
+    }
     const monthStr: string = `${year}-${String(month).padStart(2, '0')}`;
 
     const incomePredicates: relationalStore.RdbPredicates =
@@ -263,9 +301,9 @@ export class RecordDatabase {
     const expenseRecords: Record[] = await this.executeQuery(expensePredicates);
     const totalExpense: number = expenseRecords.reduce((sum: number, r: Record) => sum + r.amount, 0);
 
-    const stats: MonthStats = new MonthStats();
-    stats.totalIncome = totalIncome;
-    stats.totalExpense = totalExpense;
+    // 浮点累加抹零到分，避免 0.1 + 0.2 式的尾差进界面
+    stats.totalIncome = Math.round(totalIncome * 100) / 100;
+    stats.totalExpense = Math.round(totalExpense * 100) / 100;
     return stats;
   }
 
@@ -317,13 +355,16 @@ export class RecordDatabase {
     const resultSet: relationalStore.ResultSet =
       await this.rdbStore.query(predicates, ['client_uuid', 'remote_id']);
     const out: PendingDelete[] = [];
-    while (resultSet.goToNextRow()) {
-      out.push({
-        clientUuid: resultSet.getString(resultSet.getColumnIndex('client_uuid')),
-        remoteId: resultSet.getLong(resultSet.getColumnIndex('remote_id'))
-      });
+    try {
+      while (resultSet.goToNextRow()) {
+        out.push({
+          clientUuid: resultSet.getString(resultSet.getColumnIndex('client_uuid')),
+          remoteId: resultSet.getLong(resultSet.getColumnIndex('remote_id'))
+        });
+      }
+    } finally {
+      resultSet.close();
     }
-    resultSet.close();
     return out;
   }
 
@@ -356,6 +397,10 @@ export class RecordDatabase {
    */
   async upsertFromRemote(uuid: string, remoteId: number, payload: InsertRecord): Promise<string> {
     if (!this.rdbStore) {
+      return 'skipped';
+    }
+    // 远端脏数据不入库：金额/分类/日期/类型任一非法直接跳过
+    if (RecordDatabase.isInvalidRemote(payload)) {
       return 'skipped';
     }
     let local: Record | null = null;
@@ -412,34 +457,40 @@ export class RecordDatabase {
     predicates.equalTo('dirty', 1);
     const set: relationalStore.ResultSet =
       await this.rdbStore.query(predicates, ['id']);
-    const n: number = set.rowCount;
-    set.close();
-    return n > 0 ? n : 0;
+    try {
+      const n: number = set.rowCount;
+      return n > 0 ? n : 0;
+    } finally {
+      set.close();
+    }
   }
 
   private async executeQuery(predicates: relationalStore.RdbPredicates): Promise<Record[]> {
     const resultSet: relationalStore.ResultSet =
       await this.rdbStore!.query(predicates, COLUMNS);
     const records: Record[] = [];
-    while (resultSet.goToNextRow()) {
-      const remoteId: number = resultSet.getLong(resultSet.getColumnIndex('remote_id'));
-      const dirtyInt: number = resultSet.getLong(resultSet.getColumnIndex('dirty'));
-      const record: Record = {
-        id: resultSet.getLong(resultSet.getColumnIndex('id')),
-        amount: resultSet.getDouble(resultSet.getColumnIndex('amount')),
-        type: resultSet.getString(resultSet.getColumnIndex('type')) as 'income' | 'expense',
-        category: resultSet.getString(resultSet.getColumnIndex('category')),
-        note: resultSet.getString(resultSet.getColumnIndex('note')),
-        detail: resultSet.getString(resultSet.getColumnIndex('detail')),
-        date: resultSet.getString(resultSet.getColumnIndex('date')),
-        timestamp: resultSet.getLong(resultSet.getColumnIndex('timestamp')),
-        clientUuid: resultSet.getString(resultSet.getColumnIndex('client_uuid')),
-        remoteId: remoteId,
-        dirty: dirtyInt === 1
-      };
-      records.push(record);
+    try {
+      while (resultSet.goToNextRow()) {
+        const remoteId: number = resultSet.getLong(resultSet.getColumnIndex('remote_id'));
+        const dirtyInt: number = resultSet.getLong(resultSet.getColumnIndex('dirty'));
+        const record: Record = {
+          id: resultSet.getLong(resultSet.getColumnIndex('id')),
+          amount: resultSet.getDouble(resultSet.getColumnIndex('amount')),
+          type: resultSet.getString(resultSet.getColumnIndex('type')) as 'income' | 'expense',
+          category: resultSet.getString(resultSet.getColumnIndex('category')),
+          note: resultSet.getString(resultSet.getColumnIndex('note')),
+          detail: resultSet.getString(resultSet.getColumnIndex('detail')),
+          date: resultSet.getString(resultSet.getColumnIndex('date')),
+          timestamp: resultSet.getLong(resultSet.getColumnIndex('timestamp')),
+          clientUuid: resultSet.getString(resultSet.getColumnIndex('client_uuid')),
+          remoteId: remoteId,
+          dirty: dirtyInt === 1
+        };
+        records.push(record);
+      }
+    } finally {
+      resultSet.close();
     }
-    resultSet.close();
     return records;
   }
 }

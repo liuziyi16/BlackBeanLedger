@@ -3,8 +3,8 @@ import { common } from '@kit.AbilityKit';
 import { Record } from '../model/RecordModel';
 import { RecordDatabase } from '../database/RecordDatabase';
 import { getCategoriesByType, CategoryItem } from '../constants/CategoryConstants';
-import { ExportUtil } from '../utils/ExportUtil';
 import { image } from '@kit.ImageKit';
+import { fileIo, picker } from '@kit.CoreFileKit';
 import { GlassGhost, GlassIcon } from '../styles/GlassButton';
 
 /** 环形图颜色 */
@@ -67,12 +67,16 @@ struct ExportChartPage {
       });
       items.sort((a, b) => b.amount - a.amount);
 
-      for (let i: number = 0; i < items.length; i++) {
-        items[i].percent = total > 0 ? (items[i].amount / total) * 100 : 0;
-        items[i].color = RING_COLORS[i % RING_COLORS.length];
+      // 先截取 Top 10，再按 Top 10 的合计算百分比（图例 % 之和为 100%，与环形图一致）；
+      // totalExpense 仍是全部支出的合计，用于顶部「总支出」显示。
+      const topItems: ChartItem[] = items.slice(0, 10);
+      const topTotal: number = topItems.reduce((s, item) => s + item.amount, 0);
+      for (let i: number = 0; i < topItems.length; i++) {
+        topItems[i].percent = topTotal > 0 ? (topItems[i].amount / topTotal) * 100 : 0;
+        topItems[i].color = RING_COLORS[i % RING_COLORS.length];
       }
 
-      this.chartItems = items.slice(0, 10);
+      this.chartItems = topItems;
       this.totalExpense = total.toFixed(2);
       this.isLoading = false;
 
@@ -116,8 +120,20 @@ struct ExportChartPage {
     }
   }
 
-  /** 截图并保存 */
+  /**
+   * 截图并保存（二进制直存）。
+   * 注意：不要把 PNG ArrayBuffer 转成字符串再走文本保存路径 —— 字节 >127 会被
+   * UTF-8 重编码，导出的 PNG 会损坏。这里直接用 fileIo 写 ArrayBuffer 到临时文件，
+   * 再用 DocumentViewPicker 二进制复制到用户选的位置（与 ExportUtil.saveTextFile
+   * 里已有的二进制复制做法一致，只是入口不再经过字符串）。
+   */
   private async saveChartSnapshot(): Promise<void> {
+    if (this.chartItems.length === 0) {
+      return;
+    }
+    const ctx: common.UIAbilityContext =
+      this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const tmpPath: string = `${ctx.tempDir}/export_chart_${Date.now()}.png`;
     try {
       const pixelMap: image.PixelMap | undefined =
         await componentSnapshot.get(this.saveTargetId);
@@ -126,26 +142,53 @@ struct ExportChartPage {
         return;
       }
 
-      // 编码为 PNG
+      // 编码为 PNG（二进制 ArrayBuffer，全程不转字符串）
       const packer: image.ImagePacker = image.createImagePacker();
       const packOpts: image.PackingOption = { format: 'image/png', quality: 90 };
       const data: ArrayBuffer = await packer.packing(pixelMap, packOpts);
       packer.release();
 
-      // 转换 ArrayBuffer 为文本并保存
-      let str: string = '';
-      const bytes: Uint8Array = new Uint8Array(data);
-      for (let i = 0; i < bytes.length; i++) {
-        str += String.fromCharCode(bytes[i]);
+      // 写临时文件（二进制）
+      const tmpFile: fileIo.File = fileIo.openSync(tmpPath,
+        fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+      try {
+        fileIo.writeSync(tmpFile.fd, data);
+      } finally {
+        fileIo.closeSync(tmpFile);
       }
 
-      const ctx: common.UIAbilityContext =
-        this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const ok: boolean = await ExportUtil.saveTextFile(ctx, str, '支出统计图.png');
-      if (ok) {
-        promptAction.showToast({ message: '图表已保存', duration: 1500 });
+      // 弹出保存选择器
+      const saveOptions: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
+      saveOptions.newFileNames = ['支出统计图.png'];
+      const docPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(ctx);
+      const uris: string[] = await docPicker.save(saveOptions);
+      if (uris.length === 0) {
+        fileIo.unlinkSync(tmpPath);
+        promptAction.showToast({ message: '已取消', duration: 1500 });
+        return;
       }
+
+      // 二进制复制临时文件到目标位置
+      const srcFile: fileIo.File = fileIo.openSync(tmpPath, fileIo.OpenMode.READ_ONLY);
+      const destFile: fileIo.File = fileIo.openSync(uris[0],
+        fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+      try {
+        const stat = fileIo.statSync(tmpPath);
+        const buf: ArrayBuffer = new ArrayBuffer(stat.size);
+        fileIo.readSync(srcFile.fd, buf);
+        fileIo.writeSync(destFile.fd, buf);
+      } finally {
+        fileIo.closeSync(srcFile);
+        fileIo.closeSync(destFile);
+      }
+      fileIo.unlinkSync(tmpPath);
+      promptAction.showToast({ message: '图表已保存', duration: 1500 });
     } catch (err) {
+      try {
+        fileIo.unlinkSync(tmpPath);
+      } catch (e) {
+        // 临时文件可能还没建出来，忽略清理失败
+      }
       console.error(`图表截图保存失败: ${JSON.stringify(err)}`);
       promptAction.showToast({ message: '保存失败', duration: 1500 });
     }
@@ -175,10 +218,11 @@ struct ExportChartPage {
           Text('保存')
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.accent_blue'));
+            .fontColor(this.chartItems.length > 0 ? $r('app.color.accent_blue') : $r('app.color.text_light'));
         }
         .backgroundColor(Color.Transparent)
         .padding({ left: 8, right: 8 })
+        .enabled(this.chartItems.length > 0 && !this.isLoading)
         .attributeModifier(new GlassGhost())
         .onClick(() => { this.saveChartSnapshot(); });
       }

@@ -134,6 +134,22 @@ export struct SettingsContent {
     .height(18)
   }
 
+  /** 预算图标（¥） */
+  @Builder
+  budgetIcon() {
+    Text('¥')
+      .fontSize(18)
+      .fontColor(this.iconColor)
+      .fontWeight(FontWeight.Bold)
+  }
+
+  /** 导出图标（环形图示意） */
+  @Builder
+  exportIcon() {
+    Text('📊')
+      .fontSize(17)
+  }
+
   /**
    * 右侧状态文字：必须直接读 @State，不能经 @Builder 按值传参，
    * 否则状态变化后这里不刷新（ArkUI @Builder 参数按值传递的已知行为）。
@@ -154,6 +170,10 @@ export struct SettingsContent {
       Stack() {
         if (iconIdx === 2) {
           this.syncIcon();
+        } else if (iconIdx === 4) {
+          this.budgetIcon();
+        } else if (iconIdx === 5) {
+          this.exportIcon();
         } else {
           this.themeIcon();
         }
@@ -216,7 +236,7 @@ export struct SettingsContent {
       .backgroundColor(this.cardBg)
       .borderRadius({ topLeft: 18, topRight: 18 })
 
-      // 分组列表：2 行设置项
+      // 分组列表：4 行设置项（预算 / 导出此前是孤岛页，无入口）
       Column() {
         this.settingRow(2, '数据同步', 2, () => {
           router.pushUrl({ url: 'pages/SyncSettingsPage' });
@@ -224,6 +244,14 @@ export struct SettingsContent {
         Divider().color(this.rowDivider).strokeWidth(0.5);
         this.settingRow(3, '深色模式', 3, () => {
           router.pushUrl({ url: 'pages/DarkModePage' });
+        });
+        Divider().color(this.rowDivider).strokeWidth(0.5);
+        this.settingRow(4, '预算设置', 0, () => {
+          router.pushUrl({ url: 'pages/BudgetSetPage' });
+        });
+        Divider().color(this.rowDivider).strokeWidth(0.5);
+        this.settingRow(5, '图表导出', 0, () => {
+          router.pushUrl({ url: 'pages/ExportChartPage' });
         });
       }
       .width('100%')

@@ -23,9 +23,13 @@ const EXPENSE_NAMES: string[] = [
   '🏠居家固定', '🏥医疗健康', '🐈猫猫狗狗', '🎁人情社交'
 ];
 
-/** 从全名提取 emoji 图标 */
+/** 从全名提取 emoji 图标：用 codePointAt 取完整码点，substring(0,2) 会截断 ZWJ/代理对 emoji */
 function iconOf(full: string): string {
-  return full.length > 0 ? full.substring(0, 2) : '📋';
+  if (full.length === 0) {
+    return '📋';
+  }
+  const cp: number = full.codePointAt(0) as number;
+  return String.fromCodePoint(cp);
 }
 
 function toItems(names: string[]): CategoryItem[] {

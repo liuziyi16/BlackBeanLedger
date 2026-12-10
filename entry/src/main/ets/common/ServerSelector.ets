@@ -107,7 +107,7 @@ export class ServerSelector {
     return result;
   }
 
-  /** 同步前选路：优先复测一次最优候选，失败则按排序换下一台 */
+  /** 同步前选路：按排序依次复测前几位候选，直到一台可用；失败则按排序换下一台 */
   async selectBest(): Promise<number> {
     const servers: ServerEntry[] = this.config.getServers();
     if (servers.length === 0) {
@@ -115,12 +115,17 @@ export class ServerSelector {
     }
     // 先按当前探活结果排序
     let ordered: number[] = this.rankIndexes(servers);
-    // 复测排在首位（最快）的候选，确认仍可用
-    if (ordered.length > 0) {
-      const top: number = ordered[0];
-      await this.probeOne(top, servers[top]);
-      ordered = this.rankIndexes(servers);
+    // 依次复测排在前面的候选（最多 3 台），有一台可用就停；
+    // 以前只复测首位，首位挂了会直接选中一台没复测过的，同步大概率失败
+    const candidates: number[] = ordered.slice(0, 3);
+    for (const idx of candidates) {
+      await this.probeOne(idx, servers[idx]);
+      const r: ProbeResult | undefined = this.results.get(idx);
+      if (r !== undefined && r.ok) {
+        break;
+      }
     }
+    ordered = this.rankIndexes(servers);
     const chosen: number = ordered.length > 0 ? ordered[0] : 0;
     this.config.setActiveIndex(chosen);
     return chosen;

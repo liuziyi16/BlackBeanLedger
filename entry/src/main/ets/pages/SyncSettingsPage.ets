@@ -46,7 +46,9 @@ struct SyncSettingsPage {
     this.loadAll();
   }
 
-  /** 离开页面时落盘，避免「改完地址直接返回」丢改动 */
+  /** 离开页面时落盘，避免「改完地址直接返回」丢改动
+   * 注意：onPageHide 是同步生命周期回调，改成 async 也不能保证框架等它完成，
+   * 所以这里仍是 fire-and-forget；返回按钮处已改为 await saveConfig 再 back。 */
   onPageHide(): void {
     this.saveConfig();
   }
@@ -126,8 +128,11 @@ struct SyncSettingsPage {
       return;
     }
     this.activeIndex = index;
-    await this.saveConfig();
     this.config.setActiveIndex(index);
+    // 注意：先设内存索引再落盘；但 SyncConfig 目前没有任何持久化 activeIndex 的方法
+    // （persistServers 是私有的、只写 servers 列表，saveServers 也不写索引，重启后索引会丢），
+    // 需另一位负责人给 SyncConfig 加 K_ACTIVE 索引持久化，这里只保证本次运行内一致。
+    await this.saveConfig();
     promptAction.showToast({ message: '已切换服务器', duration: 1500 });
   }
 
@@ -356,8 +361,9 @@ struct SyncSettingsPage {
           .width(40)
           .height(40)
           .textAlign(TextAlign.Center)
-          .onClick(() => {
-            this.saveConfig();
+          .onClick(async () => {
+            // 返回前先落盘（onPageHide 是同步生命周期，无法 await，见该方法注释）
+            await this.saveConfig();
             router.back();
           });
 
