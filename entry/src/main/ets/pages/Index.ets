@@ -18,6 +18,10 @@ import { CategoryStore } from '../common/CategoryStore';
  */
 const DETAIL_SEP: string = '·';
 
+/** 下拉「深拉」判定：下拉超过此像素 且 按住 ≥2000ms 才触发服务端同步；否则只刷本地数据 */
+const PULL_DEEP_DISTANCE: number = 100;
+const PULL_DEEP_HOLD_MS: number = 2000;
+
 /** 分组后的记录结构 —— @Observed 使 records 属性变化可被框架追踪 */
 @Observed
 class RecordGroup {
@@ -90,6 +94,14 @@ struct Index {
   /** 上方统计卡片是否折叠（标题栏的折叠按钮常驻，保证可再次展开） */
   @State isTopCollapsed: boolean = false;
   @State isRefreshing: boolean = false;
+  /**
+   * 下拉手势追踪：区分「轻拉=刷本地」与「大幅下拉并保持≥2秒=同步服务端」。
+   * pullMaxDelta 记录本次手势最大下拉像素；PULL_DEEP_DISTANCE 为深拉阈值，真机可在源码顶部调。
+   */
+  private pullStartTime: number = 0;
+  private pullStartY: number = 0;
+  private pullMaxDelta: number = 0;
+  private pullLastMoveTime: number = 0;
   @State isEmpty: boolean = false;
   @State currentTabIndex: number = 0;
   /** 切到设置页时递增，驱动内嵌设置组件刷新同步状态等标签 */
@@ -484,13 +496,35 @@ struct Index {
     return groups;
   }
 
-  /** 下拉刷新 */
+  /** 下拉刷新：轻拉只刷本地数据；大幅下拉并保持≥2秒则立即同步服务端 */
   async onRefresh(): Promise<void> {
     this.isRefreshing = true;
-    await this.loadData();
-    setTimeout(() => {
-      this.isRefreshing = false;
-    }, 500);
+    // 静止时长 = 松手时刻 - 最后一次手指移动；大幅下拉(≥100px)且停住≥2秒才算深拉
+    const stillMs: number = Date.now() - this.pullLastMoveTime;
+    const deepPull: boolean = this.pullMaxDelta >= PULL_DEEP_DISTANCE &&
+      stillMs >= PULL_DEEP_HOLD_MS;
+    try {
+      if (deepPull) {
+        // 深拉+长按：立即同步服务端（失败原因会拼进 r.message，toast 可见）
+        const r = await SyncService.getInstance().quickSync();
+        promptAction.showToast({ message: r.message, duration: 2500 });
+      }
+      // 无论轻拉/深拉，都重新加载本地数据刷新列表
+      await this.loadData();
+    } catch (e) {
+      const err = e as Error;
+      promptAction.showToast({ message: `同步失败：${err.message}`, duration: 2500 });
+      await this.loadData();
+    } finally {
+      // 复位手势追踪，避免下次轻拉误判为深拉
+      this.pullStartTime = 0;
+      this.pullStartY = 0;
+      this.pullMaxDelta = 0;
+      this.pullLastMoveTime = 0;
+      setTimeout(() => {
+        this.isRefreshing = false;
+      }, 400);
+    }
   }
 
   /** "YYYY-MM-DD" → Date（不用 new Date(str) 以避免各版本解析差异） */
@@ -589,6 +623,20 @@ struct Index {
             }
             .onRefreshing(() => {
               this.onRefresh();
+            })
+            .onTouch((event: TouchEvent) => {
+              if (event.type === TouchType.Down) {
+                this.pullStartTime = Date.now();
+                this.pullStartY = event.touches[0].screenY;
+                this.pullLastMoveTime = Date.now();
+                this.pullMaxDelta = 0;
+              } else if (event.type === TouchType.Move && this.pullStartTime > 0) {
+                this.pullLastMoveTime = Date.now();
+                const delta: number = event.touches[0].screenY - this.pullStartY;
+                if (delta > this.pullMaxDelta) {
+                  this.pullMaxDelta = delta;
+                }
+              }
             })
             .refreshOffset(64)
             .layoutWeight(1)
