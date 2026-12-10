@@ -21,6 +21,12 @@ export const RADIUS_PILL: number = 28;
 export const RADIUS_CHIP: number = 16;
 export const RADIUS_TILE: number = 12;
 
+/** 明细记录卡（v4）—— 每条记录一张独立浮卡：72vp 高、圆角 20、左右边距 16、卡间 8vp */
+export const RECORD_CARD_HEIGHT: number = 72;
+export const RECORD_CARD_ICON_SIZE: number = 44;
+export const RECORD_CARD_GAP: number = 8;
+export const RECORD_CARD_MARGIN_H: number = 16;
+
 /** 间距（vp） */
 export const SPACE_PAGE: number = 16;
 export const SPACE_CARD: number = 20;

@@ -5,7 +5,7 @@ import { Record } from '../model/RecordModel';
 import { RecordDatabase } from '../database/RecordDatabase';
 import { DateUtil } from '../utils/DateUtil';
 import { BudgetPreferences } from '../utils/BudgetPreferences';
-import { HERO_CARD_HEIGHT, RADIUS_CARD_LARGE } from '../styles/DesignTokens';
+import { HERO_CARD_HEIGHT, RADIUS_CARD, RADIUS_CARD_LARGE, RECORD_CARD_GAP, RECORD_CARD_HEIGHT, RECORD_CARD_ICON_SIZE, RECORD_CARD_MARGIN_H, SHADOW_CARD_OFFSET_Y, SHADOW_CARD_RADIUS } from '../styles/DesignTokens';
 import { getCategoryIcon, categoryLabel } from '../constants/CategoryConstants';
 import { AddRecordContent } from './AddRecordPage';
 import { StatsContent } from './StatsPage';
@@ -102,6 +102,8 @@ struct Index {
   @State statMonth: number = 0;
   /** 卡片金额是否隐藏（眼睛图标切换） */
   @State hideAmount: boolean = false;
+  /** 当前按下的记录卡片 id（-1 = 无）：按压态轻微缩放用，松手/取消时复位 */
+  @State pressedRecordId: number = -1;
   /** 上方统计卡片是否折叠（标题栏的折叠按钮常驻，保证可再次展开） */
   @State isTopCollapsed: boolean = false;
   @State isRefreshing: boolean = false;
@@ -736,12 +738,38 @@ struct Index {
                 }
                 // 分组 key 只用 datePart（稳定）：selectedDate / dataVersion 变化不再重建整组，
                 // 分组头高亮由 buildGroupHeader 内部读 @State selectedDate 驱动
+                // v4：每条记录一张独立浮卡 —— 分组本身是透明容器（只有日期小标题），
+                // 卡片样式在 ListItem 上；组内首尾卡片多留一半间距，卡间 8vp。
                 LazyForEach(this.dataSource, (group: RecordGroup, groupIndex: number) => {
                   ListItemGroup({ header: this.buildGroupHeader(group.dateLabel, group.datePart) }) {
                     ForEach(group.records, (record: Record, recordIndex: number) => {
                       ListItem() {
                         this.buildRecordRow(record);
                       }
+                      .backgroundColor($r('app.color.card_background'))
+                      .borderRadius(RADIUS_CARD)
+                      .border({ width: 1, color: $r('app.color.border_soft') })
+                      .shadow({ radius: SHADOW_CARD_RADIUS, color: $r('app.color.shadow_color'), offsetY: SHADOW_CARD_OFFSET_Y })
+                      .margin({
+                        left: RECORD_CARD_MARGIN_H,
+                        right: RECORD_CARD_MARGIN_H,
+                        top: recordIndex === 0 ? RECORD_CARD_GAP : RECORD_CARD_GAP / 2,
+                        bottom: recordIndex === group.records.length - 1 ? RECORD_CARD_GAP : RECORD_CARD_GAP / 2
+                      })
+                      // 按压态：轻微缩放 + 微透明（v3 按钮哲学：0.98 是轻推不是猛缩）
+                      .scale({
+                        x: this.pressedRecordId === record.id ? 0.98 : 1,
+                        y: this.pressedRecordId === record.id ? 0.98 : 1
+                      })
+                      .opacity(this.pressedRecordId === record.id ? 0.92 : 1)
+                      .animation({ duration: 120, curve: Curve.EaseOut })
+                      .onTouch((event: TouchEvent) => {
+                        if (event.type === TouchType.Down) {
+                          this.pressedRecordId = record.id;
+                        } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                          this.pressedRecordId = -1;
+                        }
+                      })
                       .onClick(() => {
                         router.pushUrl({
                           url: 'pages/RecordDetailPage',
@@ -750,18 +778,15 @@ struct Index {
                       })
                     }, (record: Record) => record.id.toString())
                   }
-                  .backgroundColor($r('app.color.card_background'))
-                  .borderRadius(20)
-                  .margin({ left: 12, right: 12, bottom: 12 })
-                  .shadow({ radius: 12, color: $r('app.color.shadow_color'), offsetY: 4 })
+                  // 分组容器透明：不再是白色大卡，卡片之间露出页面底色，区分靠单张卡
+                  .backgroundColor(Color.Transparent)
                 }, (group: RecordGroup, groupIndex: number) => group.datePart)
               }
               .width('100%')
               .layoutWeight(1)
               // 底部留白，避免最后一条记录被悬浮胶囊导航遮挡
               .padding({ bottom: 70 })
-              // 分隔线起点对齐行内文字（16 边距 + 40 图标 + 12 间距 = 68）
-              .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 68 })
+              // v4：卡片之间不再画分隔线（.divider 已删掉），区分靠卡片本身的边框 + 阴影
             }
             .onRefreshing(() => {
               this.onRefresh();
@@ -1902,7 +1927,7 @@ struct Index {
     .shadow({ radius: 16, color: '#3317171C', offsetY: 6 })
   }
 
-  /** 分组头部（被日期选择器定位到的那天高亮） */
+  /** 分组头部（v4：只是安静的日期小标题，不是卡片；被日期选择器定位到的那天高亮） */
   @Builder
   buildGroupHeader(label: string, datePart: string) {
     Row() {
@@ -1924,17 +1949,17 @@ struct Index {
       $r('app.color.category_bg_selected') : Color.Transparent)
   }
 
-  /** 单条记录行（字号整体调小一档，列表更紧凑） */
+  /** 单条记录卡（v4）：每条记录一张独立浮卡，内容层级保持原样 */
   @Builder
   buildRecordRow(record: Record) {
     Row() {
       Stack() {
         Text(getCategoryIcon(record.category, record.type))
-          .fontSize(19);
+          .fontSize(20);
       }
-      .width(40)
-      .height(40)
-      .borderRadius(20)
+      .width(RECORD_CARD_ICON_SIZE)
+      .height(RECORD_CARD_ICON_SIZE)
+      .borderRadius(RECORD_CARD_ICON_SIZE / 2)
       .backgroundColor(record.type === 'expense' ?
         $r('app.color.category_bg_expense') :
         $r('app.color.category_bg_income'))
@@ -1943,7 +1968,7 @@ struct Index {
 
       Column() {
         Text(categoryLabel(record.category))
-          .fontSize(14)
+          .fontSize(15)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_primary'));
         if (record.note || (record.detail !== undefined && record.detail !== null && record.detail.length > 0)) {
@@ -1963,7 +1988,7 @@ struct Index {
             // 备注在后
             if (record.note) {
               Text(record.note)
-                .fontSize(11)
+                .fontSize(12)
                 .fontColor($r('app.color.text_secondary'))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1985,11 +2010,15 @@ struct Index {
         .fontColor(record.type === 'expense' ?
           $r('app.color.expense_red') :
           $r('app.color.income_green'));
+      // 轻提示可点进详情（Record.date 里本就有 "HH:mm"，这里不新增时间字段）
+      Text('›')
+        .fontSize(16)
+        .fontColor($r('app.color.arrow_chevron'))
+        .margin({ left: 6 });
     }
     .width('100%')
-    .height(64)
+    .height(RECORD_CARD_HEIGHT)
     .padding({ left: 16, right: 16 })
-    .backgroundColor($r('app.color.card_background'))
     .alignItems(VerticalAlign.Center)
   }
 
