@@ -13,7 +13,7 @@ import { SettingsContent } from './SettingsPage';
 import { CategoryAdminContent } from './CategoryAdminPage';
 import { SyncService } from '../common/SyncService';
 import { CategoryStore } from '../common/CategoryStore';
-import { GlassGhost, GlassIcon, GlassPrimary } from '../styles/GlassButton';
+import { GlassDialogGhost, GlassGhost, GlassIcon, GlassPrimary } from '../styles/GlassButton';
 
 /**
  * 「项目·明细」复合标识的分隔符（中点 U+00B7）。
@@ -191,7 +191,7 @@ struct Index {
     autoCancel: true,
     alignment: DialogAlignment.Bottom,
     customStyle: true,
-    cornerRadius: 20
+    cornerRadius: 24
   });
 
   private dateDialogController: CustomDialogController = new CustomDialogController({
@@ -202,7 +202,7 @@ struct Index {
     autoCancel: true,
     alignment: DialogAlignment.Center,
     customStyle: true,
-    cornerRadius: 16
+    cornerRadius: 24
   });
 
   /** 项目多选弹窗（每次打开前重建，传入最新选项与已选值） */
@@ -216,7 +216,7 @@ struct Index {
     autoCancel: true,
     alignment: DialogAlignment.Center,
     customStyle: true,
-    cornerRadius: 16
+    cornerRadius: 24
   });
 
   /** 明细多选弹窗 */
@@ -230,7 +230,7 @@ struct Index {
     autoCancel: true,
     alignment: DialogAlignment.Center,
     customStyle: true,
-    cornerRadius: 16
+    cornerRadius: 24
   });
 
   aboutToAppear(): void {
@@ -243,7 +243,7 @@ struct Index {
       autoCancel: true,
       alignment: DialogAlignment.Bottom,
       customStyle: true,
-      cornerRadius: 20
+      cornerRadius: 24
     });
     this.dateDialogController = new CustomDialogController({
       builder: DatePickDialog({
@@ -255,7 +255,7 @@ struct Index {
       autoCancel: true,
       alignment: DialogAlignment.Center,
       customStyle: true,
-      cornerRadius: 16
+      cornerRadius: 24
     });
     this.loadHideAmountPref();
     this.loadData();
@@ -657,7 +657,7 @@ struct Index {
       autoCancel: true,
       alignment: DialogAlignment.Center,
       customStyle: true,
-      cornerRadius: 16
+      cornerRadius: 24
     });
     this.dateDialogController.open();
   }
@@ -1238,6 +1238,8 @@ struct Index {
           Text('清除 ✕')
             .fontSize(13)
             .fontColor($r('app.color.text_secondary'))
+            .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+            .borderRadius(12)
             .margin({ left: 8 })
             .onClick(() => { this.clearDrillDown(); });
         }
@@ -1326,7 +1328,7 @@ struct Index {
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.accent_orange'))
-          .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
           .borderRadius(12)
           .backgroundColor($r('app.color.card_background'))
           .onClick(() => { this.clearAllFilters(); });
@@ -1519,7 +1521,7 @@ struct Index {
       autoCancel: true,
       alignment: DialogAlignment.Center,
       customStyle: true,
-      cornerRadius: 16
+      cornerRadius: 24
     });
     this.projectDialogController.open();
   }
@@ -1536,7 +1538,7 @@ struct Index {
       autoCancel: true,
       alignment: DialogAlignment.Center,
       customStyle: true,
-      cornerRadius: 16
+      cornerRadius: 24
     });
     this.detailDialogController.open();
   }
@@ -1784,7 +1786,7 @@ struct Index {
             Text('‹').fontSize(20).fontColor($r('app.color.text_on_dark'))
           }
           .type(ButtonType.Circle)
-          .width(30).height(30)
+          .width(36).height(36)
           .backgroundColor($r('app.color.divider_on_dark'))
           .margin({ right: 6 })
           .attributeModifier(new GlassIcon())
@@ -1794,7 +1796,7 @@ struct Index {
             Text('›').fontSize(20).fontColor($r('app.color.text_on_dark'))
           }
           .type(ButtonType.Circle)
-          .width(30).height(30)
+          .width(36).height(36)
           .backgroundColor($r('app.color.divider_on_dark'))
           .margin({ right: 6 })
           .attributeModifier(new GlassIcon())
@@ -1804,7 +1806,7 @@ struct Index {
             Text(this.hideAmount ? '◉' : '◌').fontSize(16).fontColor($r('app.color.text_on_dark'))
           }
           .type(ButtonType.Circle)
-          .width(30).height(30)
+          .width(36).height(36)
           .backgroundColor($r('app.color.divider_on_dark'))
           .attributeModifier(new GlassIcon())
           .onClick(() => { this.toggleHideAmount(); });
@@ -2106,11 +2108,12 @@ struct DatePickDialog {
           .fontColor($r('app.color.text_secondary'))
           .layoutWeight(1)
           .textAlign(TextAlign.Start)
+          .padding({ top: 10, bottom: 10 })
           .onClick(() => {
             this.controller.close();
           });
         Text('选择日期')
-          .fontSize(16)
+          .fontSize(17)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
           .layoutWeight(1)
@@ -2121,6 +2124,7 @@ struct DatePickDialog {
           .fontColor($r('app.color.accent_orange'))
           .layoutWeight(1)
           .textAlign(TextAlign.End)
+          .padding({ top: 10, bottom: 10 })
           .onClick(() => {
             this.onAccept?.(this.picked);
             this.controller.close();
@@ -2143,13 +2147,13 @@ struct DatePickDialog {
 
       // 回到今天：直接定位到今天的分组并关闭弹窗
       Button('回到今天')
-        .fontSize(14)
+        .fontSize(15)
         .fontColor($r('app.color.accent_orange'))
         .backgroundColor($r('app.color.page_background'))
         .width('100%')
-        .height(40)
+        .height(48)
         .margin({ bottom: 16 })
-        .attributeModifier(new GlassGhost())
+        .attributeModifier(new GlassDialogGhost())
         .onClick(() => {
           this.onAccept?.(new Date());
           this.controller.close();
@@ -2157,7 +2161,7 @@ struct DatePickDialog {
     }
     .width('92%')
     .backgroundColor($r('app.color.card_background'))
-    .borderRadius(20)
+    .borderRadius(24)
   }
 }
 
@@ -2201,9 +2205,10 @@ struct MultiSelectDialog {
           .fontColor($r('app.color.text_secondary'))
           .width(56)
           .textAlign(TextAlign.Start)
+          .padding({ top: 10, bottom: 10 })
           .onClick(() => { this.controller.close(); });
         Text(this.title)
-          .fontSize(15)
+          .fontSize(17)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
           .layoutWeight(1)
@@ -2215,6 +2220,7 @@ struct MultiSelectDialog {
           .fontColor($r('app.color.accent_orange'))
           .width(56)
           .textAlign(TextAlign.End)
+          .padding({ top: 10, bottom: 10 })
           .onClick(() => {
             this.onConfirm?.(this.picked.slice());
             this.controller.close();
@@ -2228,12 +2234,16 @@ struct MultiSelectDialog {
         Text('全选')
           .fontSize(13)
           .fontColor($r('app.color.accent_orange'))
-          .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+          .borderRadius(16)
+          .backgroundColor($r('app.color.surface_secondary'))
           .onClick(() => { this.picked = this.options.slice(); });
         Text('清空')
           .fontSize(13)
           .fontColor($r('app.color.text_secondary'))
-          .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+          .borderRadius(16)
+          .backgroundColor($r('app.color.surface_secondary'))
           .margin({ left: 8 })
           .onClick(() => { this.picked = []; });
         Blank();
@@ -2285,7 +2295,7 @@ struct MultiSelectDialog {
     }
     .width('92%')
     .backgroundColor($r('app.color.card_background'))
-    .borderRadius(20)
-    .padding({ bottom: 8 })
+    .borderRadius(24)
+    .padding({ bottom: 20 })
   }
 }

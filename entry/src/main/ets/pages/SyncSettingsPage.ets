@@ -474,8 +474,10 @@ struct SyncSettingsPage {
           // 按钮
           Row({ space: 12 }) {
             Button(this.probing ? '探活中…' : '重新探活')
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
               .layoutWeight(1)
-              .height(46)
+              .height(48)
               .backgroundColor($r('app.color.card_background'))
               .fontColor($r('app.color.text_primary'))
               .enabled(!this.probing && !this.busy)
@@ -483,8 +485,10 @@ struct SyncSettingsPage {
               .onClick(() => { this.onProbeAll(); });
 
             Button(this.busy ? '处理中…' : '立即同步')
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
               .layoutWeight(1)
-              .height(46)
+              .height(48)
               .backgroundColor($r('app.color.accent_orange'))
               .enabled(!this.busy)
               .attributeModifier(new GlassPrimary())
