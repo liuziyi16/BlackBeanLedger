@@ -156,7 +156,7 @@ struct RecordDetailPage {
 
         // 金额
         Text(`${this.record!.type === 'expense' ? '-' : '+'}¥${this.record!.amount.toFixed(2)}`)
-          .fontSize(42)
+          .fontSize(44)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.record!.type === 'expense' ?
             $r('app.color.expense_red') :
@@ -183,7 +183,8 @@ struct RecordDetailPage {
       .width('100%')
       .padding(20)
       .backgroundColor($r('app.color.card_background'))
-      .borderRadius(12)
+      .borderRadius(20)
+      .shadow({ radius: 12, color: $r('app.color.shadow_color'), offsetY: 4 })
       .margin(16);
 
       Blank();

@@ -41,9 +41,9 @@ export struct CustomKeypad {
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.card_background'))
           .layoutWeight(2)
-          .height(52)
-          .margin(4)
-          .borderRadius(8)
+          .height(56)
+          .margin(5)
+          .borderRadius(16)
           .backgroundColor($r('app.color.dark_card_background'))
           .attributeModifier(new GlassKey())
           .onClick(() => this.onDone())
@@ -51,7 +51,8 @@ export struct CustomKeypad {
     }
     .width('100%')
     .backgroundColor($r('app.color.keypad_background'))
-    .padding({ top: 8, bottom: 16, left: 8, right: 8 })
+    .borderRadius({ topLeft: 24, topRight: 24 })
+    .padding({ top: 12, bottom: 20, left: 8, right: 8 })
   }
 
   @Builder
@@ -61,9 +62,9 @@ export struct CustomKeypad {
       .fontWeight(FontWeight.Medium)
       .fontColor($r('app.color.keypad_btn_text'))
       .layoutWeight(1)
-      .height(52)
-      .margin(4)
-      .borderRadius(8)
+      .height(56)
+      .margin(5)
+      .borderRadius(16)
       .backgroundColor(bgColor ?? $r('app.color.keypad_btn_background'))
       .attributeModifier(new GlassKey())
       .onClick(onClick)

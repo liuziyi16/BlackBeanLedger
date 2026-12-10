@@ -352,13 +352,13 @@ export struct AddRecordContent {
               .width('100%');
             Row() {
               Text('¥')
-                .fontSize(30)
+                .fontSize(32)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.currentType === 'income' ?
                   $r('app.color.income_green') : $r('app.color.expense_red'));
               TextInput({ text: this.amountStr, placeholder: '0.00' })
                 .type(InputType.NUMBER_DECIMAL)
-                .fontSize(36)
+                .fontSize(44)
                 .fontWeight(FontWeight.Bold)
                 .fontColor($r('app.color.text_primary'))
                 .placeholderColor($r('app.color.text_secondary'))
@@ -374,10 +374,12 @@ export struct AddRecordContent {
             .alignItems(VerticalAlign.Center);
           }
           .width('100%')
-          .padding({ left: 20, right: 20, top: 18, bottom: 18 })
-          .backgroundColor($r('app.color.card_background'));
+          .padding({ left: 20, right: 20, top: 20, bottom: 20 })
+          .backgroundColor($r('app.color.card_background'))
+          .borderRadius(24)
+          .shadow({ radius: 12, color: $r('app.color.shadow_color'), offsetY: 4 });
 
-          Divider().color($r('app.color.divider')).height(8);
+          Blank().height(12);
 
           // 分类：下拉框
           Row() {
@@ -402,7 +404,8 @@ export struct AddRecordContent {
           }
           .width('100%')
           .padding({ left: 20, right: 20, top: 14, bottom: 14 })
-          .backgroundColor($r('app.color.card_background'));
+          .backgroundColor($r('app.color.card_background'))
+          .borderRadius({ topLeft: 16, topRight: 16 });
 
           Divider().color($r('app.color.divider')).height(1);
 
@@ -474,11 +477,13 @@ export struct AddRecordContent {
           .width('100%')
           .padding({ left: 20, right: 20, top: 14, bottom: 14 })
           .backgroundColor($r('app.color.card_background'))
+          .borderRadius({ bottomLeft: 16, bottomRight: 16 })
           .onClick(() => { this.showDatePicker(); });
 
           Blank().height(24);
         }
-        .width('100%');
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 4 });
       }
       .layoutWeight(1)
       .scrollBar(BarState.Off)
@@ -492,8 +497,8 @@ export struct AddRecordContent {
             .fontColor($r('app.color.text_medium'))
             .backgroundColor($r('app.color.card_background'))
             .layoutWeight(1)
-            .height(52)
-            .borderRadius(26)
+            .height(54)
+            .borderRadius(27)
             .margin({ right: 10 })
             .attributeModifier(new GlassGhost())
             .onClick(() => { if (this.onCancel) { this.onCancel(); } });
@@ -504,8 +509,8 @@ export struct AddRecordContent {
             .fontColor(Color.White)
             .backgroundColor($r('app.color.accent_orange'))
             .layoutWeight(2)
-            .height(52)
-            .borderRadius(26)
+            .height(54)
+            .borderRadius(27)
             .attributeModifier(new GlassPrimary())
             .onClick(() => { this.saveRecord(); });
         }
@@ -573,9 +578,10 @@ struct AddRecordPage {
         Blank().width(40).height(40);
       }
       .width('100%')
-      .height(56)
+      .height(60)
       .padding({ left: 8, right: 8 })
-      .backgroundColor($r('app.color.card_background'));
+      .backgroundColor($r('app.color.card_background'))
+      .shadow({ radius: 8, color: $r('app.color.shadow_color'), offsetY: 2 });
 
       // 复用表单组件
       AddRecordContent({

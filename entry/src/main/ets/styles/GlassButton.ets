@@ -20,12 +20,12 @@ export class GlassPrimary implements AttributeModifier<ButtonAttribute> {
       .borderColor('#66FFD8A8')
       .borderWidth(1)
       .borderRadius(24)
-      .shadow({ radius: 16, color: '#3DFF7A2F', offsetY: 5 })
+      .shadow({ radius: 18, color: '#33FF7A2F', offsetY: 6 })
       .scale({ x: 1, y: 1 })
       .opacity(1);
   }
   applyPressedAttribute(instance: ButtonAttribute): void {
-    instance.scale({ x: 0.94, y: 0.94 }).opacity(0.86);
+    instance.scale({ x: 0.93, y: 0.93 }).opacity(0.86);
   }
 }
 
@@ -36,12 +36,12 @@ export class GlassGhost implements AttributeModifier<ButtonAttribute> {
       .borderColor('#47FFFFFF')
       .borderWidth(1)
       .borderRadius(22)
-      .shadow({ radius: 8, color: '#1A000000', offsetY: 2 })
+      .shadow({ radius: 10, color: '#14000000', offsetY: 3 })
       .scale({ x: 1, y: 1 })
       .opacity(1);
   }
   applyPressedAttribute(instance: ButtonAttribute): void {
-    instance.scale({ x: 0.94, y: 0.94 }).opacity(0.82);
+    instance.scale({ x: 0.93, y: 0.93 }).opacity(0.82);
   }
 }
 
@@ -52,12 +52,12 @@ export class GlassIcon implements AttributeModifier<ButtonAttribute> {
       .borderColor('#4DFFFFFF')
       .borderWidth(1)
       .borderRadius(20)
-      .shadow({ radius: 8, color: '#26000000', offsetY: 2 })
+      .shadow({ radius: 10, color: '#1F000000', offsetY: 3 })
       .scale({ x: 1, y: 1 })
       .opacity(1);
   }
   applyPressedAttribute(instance: ButtonAttribute): void {
-    instance.scale({ x: 0.9, y: 0.9 }).opacity(0.8);
+    instance.scale({ x: 0.88, y: 0.88 }).opacity(0.8);
   }
 }
 
@@ -68,12 +68,12 @@ export class GlassDanger implements AttributeModifier<ButtonAttribute> {
       .borderColor('#66FFA8A8')
       .borderWidth(1)
       .borderRadius(18)
-      .shadow({ radius: 14, color: '#3DE53935', offsetY: 4 })
+      .shadow({ radius: 16, color: '#33E53935', offsetY: 5 })
       .scale({ x: 1, y: 1 })
       .opacity(1);
   }
   applyPressedAttribute(instance: ButtonAttribute): void {
-    instance.scale({ x: 0.94, y: 0.94 }).opacity(0.86);
+    instance.scale({ x: 0.93, y: 0.93 }).opacity(0.86);
   }
 }
 
@@ -82,11 +82,11 @@ export class GlassKey implements AttributeModifier<ButtonAttribute> {
   applyNormalAttribute(instance: ButtonAttribute): void {
     instance.borderColor('#29FFFFFF')
       .borderWidth(1)
-      .shadow({ radius: 6, color: '#1A000000', offsetY: 2 })
+      .shadow({ radius: 8, color: '#14000000', offsetY: 2 })
       .scale({ x: 1, y: 1 })
       .opacity(1);
   }
   applyPressedAttribute(instance: ButtonAttribute): void {
-    instance.scale({ x: 0.94, y: 0.94 }).opacity(0.8);
+    instance.scale({ x: 0.92, y: 0.92 }).opacity(0.8);
   }
 }

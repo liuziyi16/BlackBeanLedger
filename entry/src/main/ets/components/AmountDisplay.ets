@@ -1,5 +1,6 @@
 /**
  * 金额展示区——表达式 + 计算结果预览
+ * 现代样式：更大的金额字号、更克制的次级文字、圆角卡片。
  */
 @Component
 export struct AmountDisplay {
@@ -10,13 +11,13 @@ export struct AmountDisplay {
     Column() {
       Row() {
         Text('¥')
-          .fontSize(36)
+          .fontSize(34)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
           .margin({ right: 4 });
 
         Text(this.expression || '0')
-          .fontSize(48)
+          .fontSize(52)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
           .textAlign(TextAlign.Start)
@@ -30,15 +31,17 @@ export struct AmountDisplay {
 
       if (this.preview !== '') {
         Text(`= ${this.preview}`)
-          .fontSize(22)
+          .fontSize(20)
           .fontColor($r('app.color.text_secondary'))
           .width('100%')
-          .padding({ top: 6 });
+          .padding({ top: 8 });
       }
     }
     .width('100%')
-    .padding({ left: 24, right: 24, top: 20, bottom: 20 })
+    .padding({ left: 24, right: 24, top: 24, bottom: 24 })
     .backgroundColor($r('app.color.card_background'))
+    .borderRadius(20)
+    .shadow({ radius: 12, color: $r('app.color.shadow_color'), offsetY: 4 })
     .alignItems(HorizontalAlign.Start)
   }
 }

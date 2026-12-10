@@ -1,0 +1,36 @@
+/**
+ * 现代设计 Token（Modern Design Tokens）—— 黑豆记账
+ *
+ * 用途：跨文件共享的“数字”常量（圆角 / 间距 / 阴影），与 color.json 里的
+ * 颜色 Token 配合使用。ArkTS 的 @Styles / @Extend 不能跨文件导出，
+ * 所以这里只放纯常量；按钮的跨文件复用仍走 styles/GlassButton.ets 的
+ * AttributeModifier 模式（GlassPrimary / GlassGhost / GlassIcon / ...）。
+ *
+ * 设计方向（参考 Muse 的干净风格）：
+ * - 页面底色是带一点蓝紫 tint 的浅灰（light #F6F7FB / dark #0E0E13），
+ *   卡片纯白/深灰，靠柔和阴影 + 细边区分层级，而不是靠生硬的灰底。
+ * - 主视觉是深墨 + 紫蓝的 aurora 渐变卡片，橙色只做点缀（主按钮 / 选中态），
+ *   收入绿、支出红都收敛为更克制的现代色。
+ * - 圆角统一 20 / 24 / 28 三档，卡片 20，胶囊导航 28，弹窗 24。
+ */
+
+/** 圆角（vp） */
+export const RADIUS_CARD: number = 20;
+export const RADIUS_CARD_LARGE: number = 24;
+export const RADIUS_PILL: number = 28;
+export const RADIUS_CHIP: number = 16;
+export const RADIUS_TILE: number = 12;
+
+/** 间距（vp） */
+export const SPACE_PAGE: number = 16;
+export const SPACE_CARD: number = 20;
+export const SPACE_SECTION: number = 12;
+
+/** 卡片柔和阴影（配合 $r('app.color.shadow_color') 使用） */
+export const SHADOW_CARD_RADIUS: number = 12;
+export const SHADOW_CARD_OFFSET_Y: number = 4;
+export const SHADOW_FLOAT_RADIUS: number = 20;
+export const SHADOW_FLOAT_OFFSET_Y: number = 8;
+
+/** 首页统计卡片高度（vp）—— aurora 光晕需要比原来多一点纵深 */
+export const HERO_CARD_HEIGHT: number = 208;

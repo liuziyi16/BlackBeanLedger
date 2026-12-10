@@ -649,6 +649,10 @@ struct Index {
                       })
                     }, (record: Record) => record.id.toString())
                   }
+                  .backgroundColor($r('app.color.card_background'))
+                  .borderRadius(20)
+                  .margin({ left: 12, right: 12, bottom: 12 })
+                  .shadow({ radius: 12, color: $r('app.color.shadow_color'), offsetY: 4 })
                 }, (group: RecordGroup, groupIndex: number) =>
                     `${this.dataVersion}_${groupIndex}_${group.datePart}_${this.selectedDate}`)
               }
@@ -656,7 +660,7 @@ struct Index {
               .layoutWeight(1)
               // 底部留白，避免最后一条记录被悬浮胶囊导航遮挡
               .padding({ bottom: 70 })
-              .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 60 })
+              .divider({ strokeWidth: 0.5, color: $r('app.color.divider'), startMargin: 76 })
             }
             .onRefreshing(() => {
               this.onRefresh();
@@ -751,7 +755,7 @@ struct Index {
     .width('100%')
     .padding({ left: 16, right: 16, top: 6, bottom: 6 })
     .backgroundColor($r('app.color.card_background'))
-    .borderRadius(8)
+    .borderRadius(12)
     .margin({ left: 12, right: 12, bottom: 6 });
   }
 
@@ -779,12 +783,13 @@ struct Index {
         this.navItemBuilder(3)
       }
     }
-    .width('90%')
-    .height(48)
+    .width('92%')
+    .height(56)
     .margin({ bottom: 14 })
-    .borderRadius(24)
-    .backgroundColor('#1C1C1E')
-    .shadow({ radius: 16, color: '#801C1C1E', offsetY: 5 })
+    .borderRadius(28)
+    .backgroundColor('#F217171F')
+    .border({ width: 1, color: '#33FFFFFF' })
+    .shadow({ radius: 20, color: '#4D17171F', offsetY: 8 })
   }
 
   /** 单个导航项：图标 + 沉浸光晕 + 文字，含点击切页 */
@@ -793,10 +798,10 @@ struct Index {
     Column() {
       Stack() {
         Row()
-          .width(34)
-          .height(26)
-          .borderRadius(17)
-          .backgroundColor(idx === this.currentTabIndex ? '#26FF6F00' : Color.Transparent)
+          .width(38)
+          .height(28)
+          .borderRadius(14)
+          .backgroundColor(idx === this.currentTabIndex ? '#33FF7A29' : Color.Transparent)
           .animation({ duration: 260, curve: Curve.EaseOut })
         if (this.navRippleIdx === idx) {
           Row()
@@ -838,10 +843,10 @@ struct Index {
           .fontColor(Color.White)
       }
       .type(ButtonType.Circle)
-      .width(42)
-      .height(42)
-      .backgroundColor($r('app.color.accent_blue'))
-      .shadow({ radius: 10, color: '#80007AFF', offsetY: 3 })
+      .width(46)
+      .height(46)
+      .backgroundColor($r('app.color.accent_orange'))
+      .shadow({ radius: 12, color: '#80FF7A29', offsetY: 4 })
       .attributeModifier(new GlassPrimary())
       .onClick(() => {
         this.addDialogController.open();
@@ -992,7 +997,7 @@ struct Index {
     Row() {
       Row() {
         Text(this.monthTitle)
-          .fontSize(18)
+          .fontSize(20)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'));
         Stack() {
@@ -1037,7 +1042,7 @@ struct Index {
       })
     }
     .width('100%')
-    .padding({ left: 16, right: 8, top: 16, bottom: 10 })
+    .padding({ left: 20, right: 12, top: 20, bottom: 12 })
   }
 
   /**
@@ -1121,10 +1126,11 @@ struct Index {
       // 关键词搜索
       TextInput({ text: this.searchText, placeholder: '搜索内容：金额 / 项目 / 明细 / 备注' })
         .width('100%')
-        .height(40)
+        .height(44)
         .fontSize(14)
         .backgroundColor($r('app.color.card_background'))
-        .borderRadius(20)
+        .borderRadius(24)
+        .border({ width: 1, color: $r('app.color.border_soft') })
         .padding({ left: 16, right: 16 })
         .onChange((v: string) => {
           this.searchText = v;
@@ -1599,18 +1605,42 @@ struct Index {
     this.applyFilter();
   }
 
-  /** 黑色渐变统计卡片 */
+  /** 深墨 aurora 统计卡片：紫蓝渐变底 + 三色柔光晕 + 玻璃质感收支胶囊 */
   @Builder
   buildStatsCard() {
     Stack() {
+      // aurora 底色：紫墨 -> 深墨
       Column()
         .width('100%')
-        .height(196)
-        .borderRadius(16)
+        .height(208)
+        .borderRadius(24)
         .linearGradient({
-          direction: GradientDirection.Bottom,
-          colors: [[$r('app.color.dark_card_gradient_start'), 0], [$r('app.color.dark_card_background'), 1]]
+          direction: GradientDirection.BottomRight,
+          colors: [[$r('app.color.dark_card_gradient_start'), 0], [$r('app.color.dark_card_background'), 0.6], ['#12121F', 1]]
         });
+
+      // 柔光晕（纯色块 + 低透明度，无需新资源；API 20 安全）
+      Row()
+        .width(200)
+        .height(200)
+        .borderRadius(100)
+        .backgroundColor($r('app.color.hero_glow_violet'))
+        .opacity(0.35)
+        .position({ x: 200, y: -80 });
+      Row()
+        .width(160)
+        .height(160)
+        .borderRadius(80)
+        .backgroundColor($r('app.color.hero_glow_blue'))
+        .opacity(0.28)
+        .position({ x: -60, y: 120 });
+      Row()
+        .width(120)
+        .height(120)
+        .borderRadius(60)
+        .backgroundColor($r('app.color.hero_glow_orange'))
+        .opacity(0.22)
+        .position({ x: 260, y: 110 });
 
       Column() {
         // 顶部：月份 + 左右切换 + 眼睛（隐藏金额）
@@ -1651,46 +1681,68 @@ struct Index {
           .onClick(() => { this.hideAmount = !this.hideAmount; });
         }
         .width('100%')
-        .margin({ bottom: 14 });
+        .margin({ bottom: 12 });
 
-        // 中间：结余大字（放大为主视觉，替代原「净支出」）
+        // 中间：结余大字（放大为主视觉）
         Text('结余')
-          .fontSize(12)
+          .fontSize(13)
           .fontColor($r('app.color.text_on_dark_secondary'))
           .width('100%')
           .margin({ bottom: 2 });
         Text(this.hideAmount ? '¥ ****' : '¥' + this.formatAmount(this.animBalance))
-          .fontSize(38)
+          .fontSize(42)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_on_dark'))
           .fontFamily('HarmonyOS Sans')
           .width('100%')
-          .margin({ bottom: 18 });
+          .margin({ bottom: 16 });
 
-        // 底部：收入 / 支出 两列（样式保持原样，平分宽度）
+        // 底部：收入 / 支出 —— 两个玻璃胶囊
         Row() {
           Column() {
-            Text('收入').fontSize(12).fontColor($r('app.color.text_on_dark_secondary')).margin({ bottom: 3 });
+            Row() {
+              Row().width(8).height(8).borderRadius(4).backgroundColor($r('app.color.income_green'));
+              Text('收入').fontSize(12).fontColor($r('app.color.text_on_dark_secondary')).margin({ left: 6 });
+            }
+            .margin({ bottom: 4 });
             Text(this.hideAmount ? '****' : this.formatAmount(this.animIncome))
               .fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.income_green'));
           }
-          .layoutWeight(1).alignItems(HorizontalAlign.Start);
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+          .backgroundColor('#29FFFFFF')
+          .border({ width: 1, color: '#2EFFFFFF' })
+          .borderRadius(16)
+          .padding({ left: 14, right: 14, top: 10, bottom: 10 });
 
           Column() {
-            Text('支出').fontSize(12).fontColor($r('app.color.text_on_dark_secondary')).margin({ bottom: 3 });
+            Row() {
+              Row().width(8).height(8).borderRadius(4).backgroundColor($r('app.color.expense_red'));
+              Text('支出').fontSize(12).fontColor($r('app.color.text_on_dark_secondary')).margin({ left: 6 });
+            }
+            .margin({ bottom: 4 });
             Text(this.hideAmount ? '****' : this.formatAmount(this.animExpense))
               .fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.expense_red'));
           }
-          .layoutWeight(1).alignItems(HorizontalAlign.Start);
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+          .backgroundColor('#29FFFFFF')
+          .border({ width: 1, color: '#2EFFFFFF' })
+          .borderRadius(16)
+          .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+          .margin({ left: 10 });
         }
         .width('100%');
       }
       .width('100%')
-      .height(196)
+      .height(208)
       .padding({ left: 20, right: 20, top: 18, bottom: 16 });
     }
     .width('100%')
     .padding({ left: 16, right: 16, bottom: 12 })
+    .borderRadius(24)
+    .clip(true)
+    .shadow({ radius: 16, color: '#3317171C', offsetY: 6 })
   }
 
   /** 分组头部（被日期选择器定位到的那天高亮） */
@@ -1710,9 +1762,9 @@ struct Index {
       }
     }
     .width('100%')
-    .padding({ left: 16, top: 14, bottom: 6 })
+    .padding({ left: 20, right: 20, top: 16, bottom: 8 })
     .backgroundColor(datePart === this.selectedDate ?
-      $r('app.color.category_bg_selected') : $r('app.color.page_background'))
+      $r('app.color.category_bg_selected') : Color.Transparent)
   }
 
   /** 单条记录行（字号整体调小一档，列表更紧凑） */
@@ -1723,13 +1775,14 @@ struct Index {
         Text(getCategoryIcon(record.category, record.type))
           .fontSize(19);
       }
-      .width(38)
-      .height(38)
-      .borderRadius(19)
+      .width(40)
+      .height(40)
+      .borderRadius(20)
       .backgroundColor(record.type === 'expense' ?
         $r('app.color.category_bg_expense') :
         $r('app.color.category_bg_income'))
-      .margin({ right: 10 });
+      .border({ width: 1, color: $r('app.color.border_soft') })
+      .margin({ right: 12 });
 
       Column() {
         Text(categoryLabel(record.category))
@@ -1744,8 +1797,8 @@ struct Index {
                 .fontSize(10)
                 .fontColor(this.detailChipColor(record.detail))
                 .backgroundColor($r('app.color.category_bg_selected'))
-                .borderRadius(4)
-                .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+                .borderRadius(8)
+                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .flexShrink(0);
@@ -1769,15 +1822,15 @@ struct Index {
       .layoutWeight(1);
 
       Text(`${record.type === 'expense' ? '-' : '+'}¥${record.amount.toFixed(2)}`)
-        .fontSize(16)
+        .fontSize(17)
         .fontWeight(FontWeight.Bold)
         .fontColor(record.type === 'expense' ?
           $r('app.color.expense_red') :
           $r('app.color.income_green'));
     }
     .width('100%')
-    .height(56)
-    .padding({ left: 14, right: 14 })
+    .height(64)
+    .padding({ left: 16, right: 16 })
     .backgroundColor($r('app.color.card_background'))
     .alignItems(VerticalAlign.Center)
   }
@@ -1786,21 +1839,43 @@ struct Index {
   @Builder
   buildEmptyState() {
     Column() {
-      Text(this.searchText.trim().length > 0 ? '🔍' : '📋')
-        .fontSize(56)
-        .margin({ bottom: 16 });
+      Stack() {
+        Text(this.searchText.trim().length > 0 ? '🔍' : '📋')
+          .fontSize(44);
+      }
+      .width(88)
+      .height(88)
+      .borderRadius(44)
+      .backgroundColor($r('app.color.surface_secondary'))
+      .margin({ bottom: 16 });
       Text(this.searchText.trim().length > 0 ? '没有匹配的记录' : '暂无记录')
-        .fontSize(16)
-        .fontColor($r('app.color.text_secondary'))
+        .fontSize(17)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_primary'))
         .margin({ bottom: 4 });
       Text(this.searchText.trim().length > 0 ?
-        '换个关键词试试，支持金额、项目、明细、备注' : '点击底部导航 + 按钮开始记账')
+        '换个关键词试试，支持金额、项目、明细、备注' : '开始记下你的第一笔账吧')
         .fontSize(14)
-        .fontColor($r('app.color.text_light'))
+        .fontColor($r('app.color.text_secondary'))
         .textAlign(TextAlign.Center);
+      if (this.searchText.trim().length === 0) {
+        Button('＋ 记一笔')
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Color.White)
+          .height(44)
+          .padding({ left: 28, right: 28 })
+          .borderRadius(22)
+          .backgroundColor($r('app.color.accent_orange'))
+          .attributeModifier(new GlassPrimary())
+          .margin({ top: 20 })
+          .onClick(() => {
+            this.addDialogController.open();
+          });
+      }
     }
     .width('100%')
-    .height(300)
+    .height(320)
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
   }
@@ -1843,7 +1918,7 @@ struct AddRecordDialog {
     }
     .width('100%')
     .height('80%')
-    .borderRadius({ topLeft: 20, topRight: 20 })
+    .borderRadius({ topLeft: 24, topRight: 24 })
     .backgroundColor($r('app.color.page_background'))
   }
 }
@@ -1926,7 +2001,7 @@ struct DatePickDialog {
     }
     .width('92%')
     .backgroundColor($r('app.color.card_background'))
-    .borderRadius(16)
+    .borderRadius(20)
   }
 }
 
@@ -2054,7 +2129,7 @@ struct MultiSelectDialog {
     }
     .width('92%')
     .backgroundColor($r('app.color.card_background'))
-    .borderRadius(16)
+    .borderRadius(20)
     .padding({ bottom: 8 })
   }
 }

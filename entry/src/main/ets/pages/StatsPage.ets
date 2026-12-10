@@ -26,9 +26,9 @@ class CategoryStat {
 
 /** 环形图颜色 */
 const RING_COLORS: string[] = [
-  '#FF6F00', '#FF5252', '#FF4081', '#E040FB',
-  '#7C4DFF', '#448AFF', '#00BCD4', '#4CAF50',
-  '#CDDC39', '#FFC107'
+  '#FF7A29', '#FF5C6C', '#F0508C', '#8B5CF6',
+  '#6366F1', '#3B82F6', '#06B6D4', '#22A06B',
+  '#A3E635', '#F59E0B'
 ];
 
 /**
@@ -465,9 +465,12 @@ export struct StatsContent {
               .fontWeight(this.dimension === item.key ? FontWeight.Bold : FontWeight.Normal)
               .fontColor(this.dimension === item.key ? Color.White : $r('app.color.text_secondary'))
               .backgroundColor(this.dimension === item.key ?
-                $r('app.color.accent_orange') : $r('app.color.card_background'))
-              .borderRadius(16)
-              .padding({ left: 16, right: 16, top: 7, bottom: 7 })
+                $r('app.color.accent_orange') : $r('app.color.surface_secondary'))
+              .borderRadius(20)
+              .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+              .shadow(this.dimension === item.key ?
+                { radius: 10, color: '#33FF7A29', offsetY: 3 } :
+                { radius: 0, color: Color.Transparent, offsetY: 0 })
               .margin({ right: 8 })
               .onClick(() => { this.switchDimension(item.key); });
           });
@@ -531,12 +534,20 @@ export struct StatsContent {
     Stack() {
       Column()
         .width('100%')
-        .height(100)
-        .borderRadius(16)
+        .height(112)
+        .borderRadius(24)
         .linearGradient({
-          direction: GradientDirection.Bottom,
-          colors: [[$r('app.color.dark_card_gradient_start'), 0], [$r('app.color.dark_card_background'), 1]]
+          direction: GradientDirection.BottomRight,
+          colors: [[$r('app.color.dark_card_gradient_start'), 0], [$r('app.color.dark_card_background'), 0.6], ['#12121F', 1]]
         });
+
+      Row()
+        .width(140)
+        .height(140)
+        .borderRadius(70)
+        .backgroundColor($r('app.color.hero_glow_violet'))
+        .opacity(0.32)
+        .position({ x: 240, y: -70 });
 
       Row() {
         Column() {
@@ -545,7 +556,7 @@ export struct StatsContent {
             .fontColor($r('app.color.text_on_dark_secondary'))
             .margin({ bottom: 4 });
           Text('¥' + this.formatAmount(this.displayExpense))
-            .fontSize(22)
+            .fontSize(24)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.expense_red'));
         }
@@ -560,7 +571,7 @@ export struct StatsContent {
             .fontColor($r('app.color.text_on_dark_secondary'))
             .margin({ bottom: 4 });
           Text('¥' + this.formatAmount(this.displayIncome))
-            .fontSize(22)
+            .fontSize(24)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.income_green'));
         }
@@ -575,7 +586,7 @@ export struct StatsContent {
             .fontColor($r('app.color.text_on_dark_secondary'))
             .margin({ bottom: 4 });
           Text('¥' + this.formatAmount(this.displayIncome - this.displayExpense))
-            .fontSize(22)
+            .fontSize(24)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_on_dark'));
         }
@@ -583,11 +594,14 @@ export struct StatsContent {
         .layoutWeight(1);
       }
       .width('100%')
-      .height(100)
+      .height(112)
       .padding({ left: 12, right: 12 });
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 8, bottom: 4 });
+    .padding({ left: 16, right: 16, top: 8, bottom: 4 })
+    .borderRadius(24)
+    .clip(true)
+    .shadow({ radius: 16, color: '#3317171C', offsetY: 6 });
   }
 
   /**
@@ -597,8 +611,8 @@ export struct StatsContent {
   buildRingArea() {
     Column() {
       Text(this.periodTitle + ' 支出分布')
-        .fontSize(15)
-        .fontWeight(FontWeight.Medium)
+        .fontSize(16)
+        .fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.text_primary'))
         .margin({ top: 12, bottom: 8 });
 
@@ -615,7 +629,8 @@ export struct StatsContent {
         .height(220)
         .justifyContent(FlexAlign.Center)
         .backgroundColor($r('app.color.card_background'))
-        .borderRadius(12);
+        .borderRadius(20)
+        .shadow({ radius: 12, color: $r('app.color.shadow_color'), offsetY: 4 });
       } else {
         Stack() {
           Canvas(this.ringContext)
@@ -641,7 +656,8 @@ export struct StatsContent {
         .width('100%')
         .height(320)
         .backgroundColor($r('app.color.card_background'))
-        .borderRadius(12);
+        .borderRadius(20)
+        .shadow({ radius: 12, color: $r('app.color.shadow_color'), offsetY: 4 });
       }
     }
     .width('100%')
@@ -655,8 +671,8 @@ export struct StatsContent {
   buildCategoryRanking() {
     Column() {
       Text('分类排行')
-        .fontSize(15)
-        .fontWeight(FontWeight.Medium)
+        .fontSize(16)
+        .fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.text_primary'))
         .margin({ top: 4, bottom: 8 })
         .padding({ left: 2 });
@@ -677,7 +693,8 @@ export struct StatsContent {
       }
       .width('100%')
       .backgroundColor($r('app.color.card_background'))
-      .borderRadius(12);
+      .borderRadius(20)
+      .shadow({ radius: 12, color: $r('app.color.shadow_color'), offsetY: 4 });
     }
     .width('100%')
     .padding({ left: 16, right: 16 });
@@ -719,13 +736,13 @@ export struct StatsContent {
         Row() {
           Row()
             .width(`${Math.min(stat.percent, 100)}%`)
-            .height(6)
-            .borderRadius(3)
+            .height(8)
+            .borderRadius(4)
             .backgroundColor(stat.color);
         }
         .width('100%')
-        .height(6)
-        .borderRadius(3)
+        .height(8)
+        .borderRadius(4)
         .backgroundColor($r('app.color.progress_track'));
 
         Text(stat.percent.toFixed(1) + '%')
@@ -743,7 +760,7 @@ export struct StatsContent {
         .margin({ left: 6 });
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+    .padding({ left: 16, right: 16, top: 16, bottom: 16 })
     .onClick(() => {
       // 下钻：把当前统计周期与分类带到明细页
       this.onDrillDown(this.selectedKey, stat.name);
@@ -788,9 +805,10 @@ struct StatsPage {
         Blank().width(40).height(40);
       }
       .width('100%')
-      .height(56)
+      .height(60)
       .padding({ left: 8, right: 8 })
-      .backgroundColor($r('app.color.card_background'));
+      .backgroundColor($r('app.color.card_background'))
+      .shadow({ radius: 8, color: $r('app.color.shadow_color'), offsetY: 2 });
 
       StatsContent()
         .layoutWeight(1)

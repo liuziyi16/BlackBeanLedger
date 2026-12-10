@@ -21,8 +21,8 @@ export struct CategoryGrid {
         }, (item: CategoryItem) => `${item.name}_${this.colorVersion}`)
       }
       .columnsTemplate('1fr 1fr 1fr 1fr')
-      .rowsGap(12)
-      .columnsGap(8)
+      .rowsGap(14)
+      .columnsGap(10)
       .padding(16)
       .width('100%')
       .backgroundColor($r('app.color.card_background'))
@@ -47,7 +47,10 @@ export struct CategoryGrid {
     .padding({ top: 14, bottom: 14 })
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
-    .borderRadius(12)
+    .borderRadius(16)
+    .shadow(this.selectedCategory === item.name ?
+      { radius: 10, color: '#33FF7A29', offsetY: 3 } :
+      { radius: 0, color: Color.Transparent, offsetY: 0 })
     .backgroundColor(this.selectedCategory === item.name ?
       $r('app.color.category_bg_selected') :
       (CategoryStore.getInstance().getCatColor(item.name) ?? $r('app.color.page_background')))

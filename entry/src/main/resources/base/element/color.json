@@ -2,39 +2,63 @@
   "color": [
     {
       "name": "start_window_background",
-      "value": "#FFFFFF"
+      "value": "#F6F7FB"
     },
     {
       "name": "page_background",
-      "value": "#F5F5F5"
+      "value": "#F6F7FB"
     },
     {
       "name": "card_background",
       "value": "#FFFFFF"
     },
     {
+      "name": "surface_secondary",
+      "value": "#EFF0F6"
+    },
+    {
+      "name": "border_soft",
+      "value": "#E8E9F0"
+    },
+    {
+      "name": "glass_surface",
+      "value": "#CCFFFFFF"
+    },
+    {
       "name": "dark_card_background",
-      "value": "#1C1C1E"
+      "value": "#171725"
     },
     {
       "name": "dark_card_gradient_start",
-      "value": "#2C2C2E"
+      "value": "#312A5E"
+    },
+    {
+      "name": "hero_glow_violet",
+      "value": "#7C5CFF"
+    },
+    {
+      "name": "hero_glow_blue",
+      "value": "#3B82F6"
+    },
+    {
+      "name": "hero_glow_orange",
+      "value": "#FF7A29"
     },
     {
       "name": "text_primary",
-      "value": "#212121"
+      "value": "#17171C"
     },
     {
       "name": "text_secondary",
-      "value": "#9E9E9E"
+      "value": "#8A8A93"
     },
     {
       "name": "text_medium",
-      "value": "#424242"
+      "value": "#4A4A55"
     },
     {
       "name": "text_light",
-      "value": "#BDBDBD"
+      "value": "#B0B0B8"
     },
     {
       "name": "text_on_dark",
@@ -46,7 +70,7 @@
     },
     {
       "name": "divider",
-      "value": "#F0F0F0"
+      "value": "#ECECF1"
     },
     {
       "name": "divider_on_dark",
@@ -54,35 +78,43 @@
     },
     {
       "name": "accent_orange",
-      "value": "#FF6F00"
+      "value": "#FF7A29"
+    },
+    {
+      "name": "accent_violet",
+      "value": "#6C5CE7"
+    },
+    {
+      "name": "accent_violet_soft",
+      "value": "#EDEBFF"
     },
     {
       "name": "expense_red",
-      "value": "#FF5252"
+      "value": "#F04452"
     },
     {
       "name": "income_green",
-      "value": "#4CAF50"
+      "value": "#16A34A"
     },
     {
       "name": "accent_blue",
-      "value": "#007AFF"
+      "value": "#3B82F6"
     },
     {
       "name": "category_bg_expense",
-      "value": "#FFF0F0"
+      "value": "#FFF1F0"
     },
     {
       "name": "category_bg_income",
-      "value": "#F0FFF0"
+      "value": "#EAF7EF"
     },
     {
       "name": "category_bg_selected",
-      "value": "#FFF3E0"
+      "value": "#FFF1E6"
     },
     {
       "name": "category_text_selected",
-      "value": "#FF6F00"
+      "value": "#E85D04"
     },
     {
       "name": "category_text_unselected",
@@ -90,7 +122,7 @@
     },
     {
       "name": "keypad_background",
-      "value": "#E8E8EA"
+      "value": "#F1F2F7"
     },
     {
       "name": "keypad_btn_background",
@@ -98,31 +130,31 @@
     },
     {
       "name": "keypad_btn_text",
-      "value": "#212121"
+      "value": "#17171C"
     },
     {
       "name": "keypad_dark_btn_bg",
-      "value": "#1C1C1E"
+      "value": "#171725"
     },
     {
       "name": "keypad_secondary_btn_bg",
-      "value": "#D1D5DB"
+      "value": "#E4E6EE"
     },
     {
       "name": "progress_track",
-      "value": "#F0F0F0"
+      "value": "#EDEEF3"
     },
     {
       "name": "canvas_ring_bg",
-      "value": "#E0E0E0"
+      "value": "#E6E7EE"
     },
     {
       "name": "arrow_chevron",
-      "value": "#C0C0C0"
+      "value": "#C4C5CE"
     },
     {
       "name": "shadow_color",
-      "value": "#601C1C1E"
+      "value": "#3317171C"
     }
   ]
 }
