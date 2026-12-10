@@ -102,6 +102,10 @@ struct Index {
   private pullStartY: number = 0;
   private pullMaxDelta: number = 0;
   private pullLastMoveTime: number = 0;
+  // 同步状态栏：kind 0=隐藏 1=拉取中 2=成功 3=失败；text 为展示文案
+  @State syncBannerKind: number = 0;
+  @State syncBannerText: string = '';
+  private syncBannerTimer: number = -1;
   @State isEmpty: boolean = false;
   @State currentTabIndex: number = 0;
   /** 切到设置页时递增，驱动内嵌设置组件刷新同步状态等标签 */
@@ -496,6 +500,23 @@ struct Index {
     return groups;
   }
 
+  /** 显示同步状态栏；autoHideMs>0 时到期自动隐藏（成功/失败用，拉取中常驻直到被覆盖） */
+  private showSyncBanner(kind: number, text: string, autoHideMs: number): void {
+    if (this.syncBannerTimer >= 0) {
+      clearTimeout(this.syncBannerTimer);
+      this.syncBannerTimer = -1;
+    }
+    this.syncBannerKind = kind;
+    this.syncBannerText = text;
+    if (autoHideMs > 0) {
+      this.syncBannerTimer = setTimeout(() => {
+        this.syncBannerKind = 0;
+        this.syncBannerText = '';
+        this.syncBannerTimer = -1;
+      }, autoHideMs);
+    }
+  }
+
   /** 下拉刷新：轻拉只刷本地数据；大幅下拉并保持≥2秒则立即同步服务端 */
   async onRefresh(): Promise<void> {
     this.isRefreshing = true;
@@ -505,14 +526,24 @@ struct Index {
       stillMs >= PULL_DEEP_HOLD_MS;
     try {
       if (deepPull) {
-        // 深拉+长按：立即同步服务端（失败原因会拼进 r.message，toast 可见）
+        // 深拉+长按：先亮「拉取中」状态栏，再同步服务端
+        this.showSyncBanner(1, '🔄 正在拉取服务端数据…', 0);
         const r = await SyncService.getInstance().quickSync();
-        promptAction.showToast({ message: r.message, duration: 2500 });
+        if (r.ok) {
+          // 成功：展示推送/拉取条数，4 秒后自动收起
+          const skipText: string = r.skipped > 0 ? `，跳过 ${r.skipped} 条` : '';
+          const okText: string = '✅ 同步完成：推送 ' + r.pushed + ' 条，拉取 ' +
+            r.pulled + ' 条' + skipText;
+          this.showSyncBanner(2, okText, 4000);
+        } else {
+          this.showSyncBanner(3, `⚠️ 同步未完成：${r.message}`, 6000);
+        }
       }
       // 无论轻拉/深拉，都重新加载本地数据刷新列表
       await this.loadData();
     } catch (e) {
       const err = e as Error;
+      this.showSyncBanner(3, `❌ 同步失败：${err.message}`, 6000);
       promptAction.showToast({ message: `同步失败：${err.message}`, duration: 2500 });
       await this.loadData();
     } finally {
@@ -571,6 +602,11 @@ struct Index {
           Column() {
             // 顶部：可点日期 + 搜索 + 设置
             this.buildTitleBar();
+
+            // 同步状态栏（仅深拉同步时出现：拉取中 / 完成条数 / 失败原因）
+            if (this.syncBannerKind > 0) {
+              this.buildSyncBanner();
+            }
 
             // 搜索栏（开启搜索时出现）
             if (this.searchMode) {
@@ -697,6 +733,25 @@ struct Index {
       // 悬浮胶囊主导航（叠加在 Tabs 之上，参考药丸形毛玻璃风格）
       this.buildFloatingNav()
     }
+  }
+
+  /** 同步状态栏：拉取中蓝 / 成功绿 / 失败红，显示在明细页标题栏下方 */
+  @Builder
+  buildSyncBanner() {
+    Row() {
+      Text(this.syncBannerText)
+        .fontSize(12)
+        .fontColor(this.syncBannerKind === 1 ? $r('app.color.accent_blue') :
+          (this.syncBannerKind === 2 ? $r('app.color.income_green') : $r('app.color.expense_red')))
+        .layoutWeight(1)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis });
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+    .backgroundColor($r('app.color.card_background'))
+    .borderRadius(8)
+    .margin({ left: 12, right: 12, bottom: 6 });
   }
 
   /**
