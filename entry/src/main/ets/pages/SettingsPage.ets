@@ -4,6 +4,7 @@ import { ThemePreferences } from '../utils/ThemePreferences';
 import { BudgetPreferences } from '../utils/BudgetPreferences';
 import { ExportUtil } from '../utils/ExportUtil';
 import { SyncConfig } from '../common/SyncConfig';
+import { GlassIcon } from '../styles/GlassButton';
 
 /** 模式显示名映射 */
 function getModeLabel(mode: string): string {
@@ -351,6 +352,7 @@ struct SettingsPage {
         .type(ButtonType.Circle)
         .backgroundColor(Color.Transparent)
         .width(40).height(40)
+        .attributeModifier(new GlassIcon())
         .onClick(() => { router.back(); });
 
         Text('设置')

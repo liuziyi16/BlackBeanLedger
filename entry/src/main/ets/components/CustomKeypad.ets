@@ -1,3 +1,4 @@
+import { GlassKey } from '../styles/GlassButton';
 /**
  * 自定义数字键盘组件
  * 支持：0-9、小数点、删除、加减运算符、完成
@@ -44,6 +45,7 @@ export struct CustomKeypad {
           .margin(4)
           .borderRadius(8)
           .backgroundColor($r('app.color.dark_card_background'))
+          .attributeModifier(new GlassKey())
           .onClick(() => this.onDone())
       }
     }
@@ -63,6 +65,7 @@ export struct CustomKeypad {
       .margin(4)
       .borderRadius(8)
       .backgroundColor(bgColor ?? $r('app.color.keypad_btn_background'))
+      .attributeModifier(new GlassKey())
       .onClick(onClick)
   }
 

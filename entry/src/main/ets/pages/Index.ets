@@ -9,6 +9,7 @@ import { SettingsContent } from './SettingsPage';
 import { CategoryAdminContent } from './CategoryAdminPage';
 import { SyncService } from '../common/SyncService';
 import { CategoryStore } from '../common/CategoryStore';
+import { GlassGhost, GlassIcon, GlassPrimary } from '../styles/GlassButton';
 
 /**
  * 「项目·明细」复合标识的分隔符（中点 U+00B7）。
@@ -841,6 +842,7 @@ struct Index {
       .height(42)
       .backgroundColor($r('app.color.accent_blue'))
       .shadow({ radius: 10, color: '#80007AFF', offsetY: 3 })
+      .attributeModifier(new GlassPrimary())
       .onClick(() => {
         this.addDialogController.open();
       })
@@ -1014,6 +1016,7 @@ struct Index {
       .backgroundColor(Color.Transparent)
       .width(40)
       .height(40)
+      .attributeModifier(new GlassIcon())
       .onClick(() => {
         this.isTopCollapsed = !this.isTopCollapsed;
       })
@@ -1025,6 +1028,7 @@ struct Index {
       .backgroundColor(Color.Transparent)
       .width(40)
       .height(40)
+      .attributeModifier(new GlassIcon())
       .onClick(() => {
         this.searchMode = !this.searchMode;
         if (!this.searchMode) {
@@ -1624,6 +1628,7 @@ struct Index {
           .width(30).height(30)
           .backgroundColor($r('app.color.divider_on_dark'))
           .margin({ right: 6 })
+          .attributeModifier(new GlassIcon())
           .onClick(() => { this.changeStatMonth(-1); });
 
           Button() {
@@ -1633,6 +1638,7 @@ struct Index {
           .width(30).height(30)
           .backgroundColor($r('app.color.divider_on_dark'))
           .margin({ right: 6 })
+          .attributeModifier(new GlassIcon())
           .onClick(() => { this.changeStatMonth(1); });
 
           Button() {
@@ -1641,6 +1647,7 @@ struct Index {
           .type(ButtonType.Circle)
           .width(30).height(30)
           .backgroundColor($r('app.color.divider_on_dark'))
+          .attributeModifier(new GlassIcon())
           .onClick(() => { this.hideAmount = !this.hideAmount; });
         }
         .width('100%')
@@ -1911,6 +1918,7 @@ struct DatePickDialog {
         .width('100%')
         .height(40)
         .margin({ bottom: 16 })
+        .attributeModifier(new GlassGhost())
         .onClick(() => {
           this.onAccept?.(new Date());
           this.controller.close();

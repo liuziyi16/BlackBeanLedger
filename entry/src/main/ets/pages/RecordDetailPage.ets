@@ -3,6 +3,7 @@ import { Record } from '../model/RecordModel';
 import { RecordDatabase } from '../database/RecordDatabase';
 import { getCategoryIcon, categoryLabel } from '../constants/CategoryConstants';
 import { DateUtil } from '../utils/DateUtil';
+import { GlassDanger, GlassIcon, GlassPrimary } from '../styles/GlassButton';
 
 /** 详情页路由参数 */
 class DetailParams {
@@ -92,6 +93,7 @@ struct RecordDetailPage {
         .backgroundColor(Color.Transparent)
         .width(40)
         .height(40)
+        .attributeModifier(new GlassIcon())
         .onClick(() => { router.back(); });
 
         Text('明细详情')
@@ -197,6 +199,7 @@ struct RecordDetailPage {
           .borderRadius(12)
           .backgroundColor($r('app.color.income_green'))
           .margin({ right: 6 })
+          .attributeModifier(new GlassPrimary())
           .onClick(() => { this.onEdit(); });
 
         Button('删除')
@@ -208,6 +211,7 @@ struct RecordDetailPage {
           .borderRadius(12)
           .backgroundColor($r('app.color.expense_red'))
           .margin({ left: 6 })
+          .attributeModifier(new GlassDanger())
           .onClick(() => { this.showDeleteDialog(); });
       }
       .width('100%')

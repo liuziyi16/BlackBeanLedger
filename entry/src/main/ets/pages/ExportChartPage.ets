@@ -5,6 +5,7 @@ import { RecordDatabase } from '../database/RecordDatabase';
 import { getCategoriesByType, CategoryItem } from '../constants/CategoryConstants';
 import { ExportUtil } from '../utils/ExportUtil';
 import { image } from '@kit.ImageKit';
+import { GlassGhost, GlassIcon } from '../styles/GlassButton';
 
 /** 环形图颜色 */
 const RING_COLORS: string[] = [
@@ -160,6 +161,7 @@ struct ExportChartPage {
         .type(ButtonType.Circle)
         .backgroundColor(Color.Transparent)
         .width(40).height(40)
+        .attributeModifier(new GlassIcon())
         .onClick(() => { router.back(); });
 
         Text('图表导出')
@@ -177,6 +179,7 @@ struct ExportChartPage {
         }
         .backgroundColor(Color.Transparent)
         .padding({ left: 8, right: 8 })
+        .attributeModifier(new GlassGhost())
         .onClick(() => { this.saveChartSnapshot(); });
       }
       .width('100%')

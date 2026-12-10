@@ -1,5 +1,6 @@
 import { promptAction, router } from '@kit.ArkUI';
 import { BudgetPreferences } from '../utils/BudgetPreferences';
+import { GlassGhost, GlassIcon } from '../styles/GlassButton';
 
 /**
  * 预算设置页 —— 用户可以设置/修改月度支出预算
@@ -40,6 +41,7 @@ struct BudgetSetPage {
         .type(ButtonType.Circle)
         .backgroundColor(Color.Transparent)
         .width(40).height(40)
+        .attributeModifier(new GlassIcon())
         .onClick(() => { router.back(); });
 
         Text('预算设置')
@@ -57,6 +59,7 @@ struct BudgetSetPage {
         }
         .backgroundColor(Color.Transparent)
         .padding({ left: 8, right: 8 })
+        .attributeModifier(new GlassGhost())
         .onClick(() => { this.onSave(); });
       }
       .width('100%')

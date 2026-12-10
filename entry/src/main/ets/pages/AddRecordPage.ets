@@ -8,6 +8,7 @@ import { TabSwitcher } from '../components/TabSwitcher';
 import { CategoryStore } from '../common/CategoryStore';
 import { SyncService, SyncResult } from '../common/SyncService';
 import { SyncConfig } from '../common/SyncConfig';
+import { GlassGhost, GlassIcon, GlassPrimary } from '../styles/GlassButton';
 
 /** 编辑模式路由参数 */
 class EditRecordParams {
@@ -494,6 +495,7 @@ export struct AddRecordContent {
             .height(52)
             .borderRadius(26)
             .margin({ right: 10 })
+            .attributeModifier(new GlassGhost())
             .onClick(() => { if (this.onCancel) { this.onCancel(); } });
 
           Button('保存')
@@ -504,6 +506,7 @@ export struct AddRecordContent {
             .layoutWeight(2)
             .height(52)
             .borderRadius(26)
+            .attributeModifier(new GlassPrimary())
             .onClick(() => { this.saveRecord(); });
         }
         .width('100%')
@@ -557,6 +560,7 @@ struct AddRecordPage {
         .backgroundColor(Color.Transparent)
         .width(40)
         .height(40)
+        .attributeModifier(new GlassIcon())
         .onClick(() => { router.back(); });
 
         Text(this.isEdit ? '编辑' : '记一笔')

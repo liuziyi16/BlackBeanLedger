@@ -4,6 +4,7 @@ import { Record } from '../model/RecordModel';
 import { RecordDatabase } from '../database/RecordDatabase';
 import { DateUtil } from '../utils/DateUtil';
 import { getCategoriesByType, CategoryItem, categoryLabel } from '../constants/CategoryConstants';
+import { GlassIcon } from '../styles/GlassButton';
 
 /** 统计维度 */
 type StatDimension = 'year' | 'month' | 'day';
@@ -774,6 +775,7 @@ struct StatsPage {
         .type(ButtonType.Circle)
         .backgroundColor(Color.Transparent)
         .width(40).height(40)
+        .attributeModifier(new GlassIcon())
         .onClick(() => { router.back(); });
 
         Text('统计')

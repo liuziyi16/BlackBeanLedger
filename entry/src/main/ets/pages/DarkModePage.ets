@@ -1,6 +1,7 @@
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { promptAction, router } from '@kit.ArkUI';
 import { ThemePreferences } from '../utils/ThemePreferences';
+import { GlassIcon } from '../styles/GlassButton';
 
 /** 模式选项 */
 class ModeOption {
@@ -58,6 +59,7 @@ struct DarkModePage {
         .type(ButtonType.Circle)
         .backgroundColor(Color.Transparent)
         .width(40).height(40)
+        .attributeModifier(new GlassIcon())
         .onClick(() => { router.back(); });
 
         Text('深色模式')

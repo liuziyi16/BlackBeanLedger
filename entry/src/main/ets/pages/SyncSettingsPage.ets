@@ -4,6 +4,7 @@ import { RecordDatabase } from '../database/RecordDatabase';
 import { SyncConfig, ServerEntry } from '../common/SyncConfig';
 import { SyncService, SyncResult } from '../common/SyncService';
 import { ServerSelector, ProbeResult } from '../common/ServerSelector';
+import { GlassGhost, GlassPrimary } from '../styles/GlassButton';
 
 /**
  * 数据同步设置页
@@ -472,6 +473,7 @@ struct SyncSettingsPage {
               .backgroundColor($r('app.color.card_background'))
               .fontColor($r('app.color.text_primary'))
               .enabled(!this.probing && !this.busy)
+              .attributeModifier(new GlassGhost())
               .onClick(() => { this.onProbeAll(); });
 
             Button(this.busy ? '处理中…' : '立即同步')
@@ -479,6 +481,7 @@ struct SyncSettingsPage {
               .height(46)
               .backgroundColor($r('app.color.accent_orange'))
               .enabled(!this.busy)
+              .attributeModifier(new GlassPrimary())
               .onClick(() => { this.onSyncNow(); });
           }
           .width('100%')

@@ -6,6 +6,7 @@ import { CategoryStore } from '../common/CategoryStore';
 import { SyncConfig } from '../common/SyncConfig';
 import { SyncService } from '../common/SyncService';
 import { TabSwitcher } from '../components/TabSwitcher';
+import { GlassDanger, GlassGhost, GlassIcon, GlassPrimary } from '../styles/GlassButton';
 
 /** 服务端色值只认 #rrggbb，其它一律退回主题色（NocoDB 里可能配了非法值） */
 function isHexColor(c: string): boolean {
@@ -221,6 +222,7 @@ struct AdminFormDialog {
           .width(104)
           .height(40)
           .margin({ right: 12 })
+          .attributeModifier(new GlassGhost())
           .onClick(() => {
             if (this.submitting) {
               return;
@@ -250,6 +252,7 @@ struct AdminFormDialog {
           .backgroundColor($r('app.color.accent_orange'))
           .width(104)
           .height(40)
+          .attributeModifier(new GlassPrimary())
           .onClick(() => {
             if (this.submitting) {
               return;
@@ -302,6 +305,7 @@ struct AdminConfirmDialog {
           .height(40)
           .layoutWeight(1)
           .margin({ right: 10 })
+          .attributeModifier(new GlassGhost())
           .onClick(() => {
             this.controller.close();
           });
@@ -311,6 +315,7 @@ struct AdminConfirmDialog {
           .backgroundColor($r('app.color.expense_red'))
           .height(40)
           .layoutWeight(1)
+          .attributeModifier(new GlassDanger())
           .onClick(() => {
             this.onConfirm?.();
             this.controller.close();
@@ -992,6 +997,7 @@ export struct CategoryAdminContent {
       .backgroundColor($r('app.color.page_background'))
       .width(60)
       .height(60)
+      .attributeModifier(new GlassIcon())
       .onClick(() => {
         this.loadTree(true);
       });
@@ -1034,6 +1040,7 @@ export struct CategoryAdminContent {
         .backgroundColor($r('app.color.category_bg_selected'))
         .height(38)
         .margin({ top: 16 })
+        .attributeModifier(new GlassGhost())
         .onClick(() => {
           this.loadTree(true);
         });
