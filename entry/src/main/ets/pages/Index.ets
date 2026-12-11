@@ -115,7 +115,7 @@ struct Index {
   @State hideAmount: boolean = false;
   /** 当前按下的记录卡片 id（-1 = 无）：按压态轻微缩放用，松手/取消时复位 */
   @State pressedRecordId: number = -1;
-  /** 上方统计卡片是否折叠（标题栏的折叠按钮常驻，保证可再次展开） */
+  /** 上方统计卡片是否折叠（控制行的折叠按钮常驻，保证可再次展开；v8 起持久化，重启后保持） */
   @State isTopCollapsed: boolean = false;
   @State isRefreshing: boolean = false;
   /** 手指正在下拉（下拉提示文案的显示开关，松手/刷新后复位） */
@@ -274,7 +274,7 @@ struct Index {
       customStyle: true,
       cornerRadius: 24
     });
-    this.loadHideAmountPref();
+    this.loadLocalPrefs();
     this.loadData();
   }
 
@@ -329,12 +329,13 @@ struct Index {
     }
   }
 
-  /** 读 app_settings 里的 hide_amount，恢复上次的隐藏金额开关（读不到就保持默认可见） */
-  private async loadHideAmountPref(): Promise<void> {
+  /** 读 app_settings 里的本地偏好：隐藏金额 + 结余框折叠态，恢复上次的开关（读不到就保持默认） */
+  private async loadLocalPrefs(): Promise<void> {
     try {
       const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
       this.settingsStore = await preferences.getPreferences(ctx, 'app_settings');
       this.hideAmount = (this.settingsStore.getSync('hide_amount', false) as boolean) ?? false;
+      this.isTopCollapsed = (this.settingsStore.getSync('hero_collapsed', false) as boolean) ?? false;
     } catch (e) {
       // 偏好读取失败不影响首页展示
     }
@@ -344,6 +345,16 @@ struct Index {
   private toggleHideAmount(): void {
     this.hideAmount = !this.hideAmount;
     this.settingsStore?.put('hide_amount', this.hideAmount).then(() => {
+      this.settingsStore?.flush();
+    }).catch(() => {
+      // 写入失败不影响本次切换
+    });
+  }
+
+  /** 折叠/展开结余框并持久化（v8：折叠态下次打开仍保持，列表空间最大） */
+  private toggleTopCollapsed(): void {
+    this.isTopCollapsed = !this.isTopCollapsed;
+    this.settingsStore?.put('hero_collapsed', this.isTopCollapsed).then(() => {
       this.settingsStore?.flush();
     }).catch(() => {
       // 写入失败不影响本次切换
@@ -746,8 +757,11 @@ struct Index {
         TabContent() {
         Stack({ alignContent: Alignment.BottomEnd }) {
           Column() {
-            // 顶部：可点日期 + 搜索 + 设置
-            this.buildTitleBar();
+            // v8：结余框置顶；日期/搜索/折叠收进它下方紧贴的控制行（旧标题栏已删）
+            if (!this.searchMode && !this.isTopCollapsed) {
+              this.buildStatsCard();
+            }
+            this.buildControlRow();
 
             // 下拉提示：手指正在下拉时提示“下拉并保持 2 秒可同步服务端”
             if (this.isPulling && !this.isRefreshing) {
@@ -764,15 +778,9 @@ struct Index {
               this.buildSyncBanner();
             }
 
-            // 搜索栏（开启搜索时出现）
+            // 搜索栏（开启搜索时出现）+ 小计条/匹配条数（仅搜索态）
             if (this.searchMode) {
               this.buildSearchBar();
-            }
-
-            // 黑色统计卡片（搜索时隐藏，把空间留给结果；也可用标题栏折叠按钮收起）
-            if (!this.searchMode && !this.isTopCollapsed) {
-              this.buildStatsCard();
-            } else if (this.searchMode) {
               // v7：筛选/搜索激活时显示小计条（条数 + 支出 + 收入），否则沿用原来的匹配条数
               if (this.isFilterActive()) {
                 this.buildFilterSubtotal();
@@ -1198,14 +1206,35 @@ struct Index {
   }
 
   /** 顶部标题栏：左侧日期可点开选择器，右侧搜索 / 设置 */
+  /**
+   * v8：紧贴结余框下方的控制行 —— 上月 ‹ / 月份（点开日期选择器）/ 下月 › +
+   * 隐藏金额 + 搜索 + 折叠，全部收进 36vp 一行。
+   * 旧标题栏（72vp：上边距 20 + 40 高 + 下边距 12）已删：日期、搜索、折叠
+   * 从页面最上方挪到这里；结余框内部的月份行同时抽出，卡片随之收矮。
+   * 月份左右箭头、眼睛、搜索、折叠的点击逻辑与原来完全一致，只是换了位置。
+   */
   @Builder
-  buildTitleBar() {
+  buildControlRow() {
     Row() {
+      // 上个月（原来在结余框内部左上角）
+      Button() {
+        Text('‹').fontSize(20).fontColor($r('app.color.text_primary'))
+      }
+      .type(ButtonType.Circle)
+      .width(36).height(36)
+      .backgroundColor(Color.Transparent)
+      .margin({ left: 2, right: 2 })
+      .attributeModifier(new GlassIcon())
+      .onClick(() => { this.changeStatMonth(-1); });
+
+      // 月份（点开日期选择器定位某天；原来在旧标题栏左侧）
       Row() {
         Text(this.monthTitle)
-          .fontSize(20)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary'));
+          .fontSize(16)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis });
         Stack() {
           this.calendarIconView()
         }
@@ -1214,41 +1243,66 @@ struct Index {
         .margin({ left: 6 });
       }
       .layoutWeight(1)
-      .height(40)
+      .height(36)
       .alignItems(VerticalAlign.Center)
       .onClick(() => {
         this.openDatePicker();
-      })
+      });
 
+      // 下个月（原来在结余框内部）
       Button() {
-        this.collapseIconView()
+        Text('›').fontSize(20).fontColor($r('app.color.text_primary'))
       }
       .type(ButtonType.Circle)
+      .width(36).height(36)
       .backgroundColor(Color.Transparent)
-      .width(40)
-      .height(40)
+      .margin({ left: 2, right: 2 })
       .attributeModifier(new GlassIcon())
-      .onClick(() => {
-        this.isTopCollapsed = !this.isTopCollapsed;
-      })
+      .onClick(() => { this.changeStatMonth(1); });
 
+      // 隐藏金额（原来在结余框内部右上角）
+      Button() {
+        Text(this.hideAmount ? '◉' : '◌').fontSize(16).fontColor($r('app.color.text_primary'))
+      }
+      .type(ButtonType.Circle)
+      .width(36).height(36)
+      .backgroundColor(Color.Transparent)
+      .margin({ left: 2, right: 2 })
+      .attributeModifier(new GlassIcon())
+      .onClick(() => { this.toggleHideAmount(); });
+
+      // 搜索开关（原来在旧标题栏右侧；打开后结余框隐藏，搜索栏 + 小计条出现；关闭时清空筛选）
       Button() {
         this.searchIconView(this.searchMode)
       }
       .type(ButtonType.Circle)
+      .width(36).height(36)
       .backgroundColor(Color.Transparent)
-      .width(40)
-      .height(40)
+      .margin({ left: 2, right: 2 })
       .attributeModifier(new GlassIcon())
       .onClick(() => {
         this.searchMode = !this.searchMode;
         if (!this.searchMode) {
           this.clearAllFilters();
         }
-      })
+      });
+
+      // 折叠结余框（原来在旧标题栏右上角的上下箭头 ^/v；收起后整页只剩本行）
+      Button() {
+        this.collapseIconView()
+      }
+      .type(ButtonType.Circle)
+      .width(36).height(36)
+      .backgroundColor(Color.Transparent)
+      .margin({ left: 2, right: 2 })
+      .attributeModifier(new GlassIcon())
+      .onClick(() => {
+        this.toggleTopCollapsed();
+      });
     }
     .width('100%')
-    .padding({ left: 20, right: 12, top: 20, bottom: 12 })
+    .height(36)
+    .padding({ left: 12, right: 12 })
   }
 
   /**
@@ -1889,46 +1943,7 @@ struct Index {
         .position({ x: 260, y: 110 });
 
       Column() {
-        // 顶部：月份 + 左右切换 + 眼睛（隐藏金额）
-        Row() {
-          Text(this.monthTitle)
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_on_dark'))
-            .layoutWeight(1);
-
-          Button() {
-            Text('‹').fontSize(20).fontColor($r('app.color.text_on_dark'))
-          }
-          .type(ButtonType.Circle)
-          .width(36).height(36)
-          .backgroundColor($r('app.color.divider_on_dark'))
-          .margin({ right: 6 })
-          .attributeModifier(new GlassIcon())
-          .onClick(() => { this.changeStatMonth(-1); });
-
-          Button() {
-            Text('›').fontSize(20).fontColor($r('app.color.text_on_dark'))
-          }
-          .type(ButtonType.Circle)
-          .width(36).height(36)
-          .backgroundColor($r('app.color.divider_on_dark'))
-          .margin({ right: 6 })
-          .attributeModifier(new GlassIcon())
-          .onClick(() => { this.changeStatMonth(1); });
-
-          Button() {
-            Text(this.hideAmount ? '◉' : '◌').fontSize(16).fontColor($r('app.color.text_on_dark'))
-          }
-          .type(ButtonType.Circle)
-          .width(36).height(36)
-          .backgroundColor($r('app.color.divider_on_dark'))
-          .attributeModifier(new GlassIcon())
-          .onClick(() => { this.toggleHideAmount(); });
-        }
-        .width('100%')
-        .margin({ bottom: 12 });
-
+        // v8：月份 + 左右箭头 + 眼睛已抽到卡片下方的控制行，这里只剩结余/收入/支出/预算
         // 中间：结余大字（放大为主视觉）
         Text('结余')
           .fontSize(13)
@@ -2008,10 +2023,10 @@ struct Index {
       }
       .width('100%')
       .height(this.monthlyBudget > 0 ? HERO_CARD_HEIGHT + 40 : HERO_CARD_HEIGHT)
-      .padding({ left: 20, right: 20, top: 18, bottom: 16 });
+      .padding({ left: 20, right: 20, top: 14, bottom: 12 });
     }
     .width('100%')
-    .padding({ left: 16, right: 16, bottom: 12 })
+    .padding({ left: 16, right: 16, bottom: 6 })
     .borderRadius(RADIUS_CARD_LARGE)
     .clip(true)
     .shadow({ radius: 16, color: '#3317171C', offsetY: 6 })
