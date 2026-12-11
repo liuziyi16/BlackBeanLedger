@@ -21,11 +21,21 @@ export const RADIUS_PILL: number = 28;
 export const RADIUS_CHIP: number = 16;
 export const RADIUS_TILE: number = 12;
 
-/** 明细记录卡（v4）—— 每条记录一张独立浮卡：72vp 高、圆角 20、左右边距 16、卡间 8vp */
-export const RECORD_CARD_HEIGHT: number = 72;
-export const RECORD_CARD_ICON_SIZE: number = 44;
-export const RECORD_CARD_GAP: number = 8;
+/** 明细记录卡（v5）—— 每条记录一张独立浮卡：64vp 高、圆角 20、左右边距 16、卡间 6vp */
+export const RECORD_CARD_HEIGHT: number = 64;
+export const RECORD_CARD_ICON_SIZE: number = 40;
+export const RECORD_CARD_GAP: number = 6;
 export const RECORD_CARD_MARGIN_H: number = 16;
+
+/** 记录卡阴影（v5）：卡片变矮后旧阴影显重，收轻到 10 */
+export const SHADOW_RECORD_RADIUS: number = 10;
+
+/** 分类页卡片（v5）—— 项目一张浮卡（卡头 64vp），明细一张小卡（48vp） */
+export const PROJECT_CARD_HEIGHT: number = 64;
+export const DETAIL_CARD_HEIGHT: number = 48;
+export const DETAIL_CARD_RADIUS: number = 16;
+export const CATEGORY_CARD_GAP: number = 6;
+export const CATEGORY_CARD_MARGIN_H: number = 16;
 
 /** 间距（vp） */
 export const SPACE_PAGE: number = 16;

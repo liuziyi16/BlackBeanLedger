@@ -5,7 +5,7 @@ import { Record } from '../model/RecordModel';
 import { RecordDatabase } from '../database/RecordDatabase';
 import { DateUtil } from '../utils/DateUtil';
 import { BudgetPreferences } from '../utils/BudgetPreferences';
-import { HERO_CARD_HEIGHT, RADIUS_CARD, RADIUS_CARD_LARGE, RECORD_CARD_GAP, RECORD_CARD_HEIGHT, RECORD_CARD_ICON_SIZE, RECORD_CARD_MARGIN_H, SHADOW_CARD_OFFSET_Y, SHADOW_CARD_RADIUS } from '../styles/DesignTokens';
+import { HERO_CARD_HEIGHT, RADIUS_CARD, RADIUS_CARD_LARGE, RECORD_CARD_GAP, RECORD_CARD_HEIGHT, RECORD_CARD_ICON_SIZE, RECORD_CARD_MARGIN_H, SHADOW_CARD_OFFSET_Y, SHADOW_RECORD_RADIUS } from '../styles/DesignTokens';
 import { getCategoryIcon, categoryLabel } from '../constants/CategoryConstants';
 import { AddRecordContent } from './AddRecordPage';
 import { StatsContent } from './StatsPage';
@@ -738,8 +738,8 @@ struct Index {
                 }
                 // 分组 key 只用 datePart（稳定）：selectedDate / dataVersion 变化不再重建整组，
                 // 分组头高亮由 buildGroupHeader 内部读 @State selectedDate 驱动
-                // v4：每条记录一张独立浮卡 —— 分组本身是透明容器（只有日期小标题），
-                // 卡片样式在 ListItem 上；组内首尾卡片多留一半间距，卡间 8vp。
+                // v5：每条记录一张独立浮卡 —— 分组本身是透明容器（只有日期小标题），
+                // 卡片样式在 ListItem 上；组内首尾卡片多留一半间距，卡间 6vp。
                 LazyForEach(this.dataSource, (group: RecordGroup, groupIndex: number) => {
                   ListItemGroup({ header: this.buildGroupHeader(group.dateLabel, group.datePart) }) {
                     ForEach(group.records, (record: Record, recordIndex: number) => {
@@ -749,7 +749,7 @@ struct Index {
                       .backgroundColor($r('app.color.card_background'))
                       .borderRadius(RADIUS_CARD)
                       .border({ width: 1, color: $r('app.color.border_soft') })
-                      .shadow({ radius: SHADOW_CARD_RADIUS, color: $r('app.color.shadow_color'), offsetY: SHADOW_CARD_OFFSET_Y })
+                      .shadow({ radius: SHADOW_RECORD_RADIUS, color: $r('app.color.shadow_color'), offsetY: SHADOW_CARD_OFFSET_Y })
                       .margin({
                         left: RECORD_CARD_MARGIN_H,
                         right: RECORD_CARD_MARGIN_H,
@@ -1949,13 +1949,13 @@ struct Index {
       $r('app.color.category_bg_selected') : Color.Transparent)
   }
 
-  /** 单条记录卡（v4）：每条记录一张独立浮卡，内容层级保持原样 */
+  /** 单条记录卡（v5）：每条记录一张独立浮卡，内容层级保持原样 */
   @Builder
   buildRecordRow(record: Record) {
     Row() {
       Stack() {
         Text(getCategoryIcon(record.category, record.type))
-          .fontSize(20);
+          .fontSize(19);
       }
       .width(RECORD_CARD_ICON_SIZE)
       .height(RECORD_CARD_ICON_SIZE)
