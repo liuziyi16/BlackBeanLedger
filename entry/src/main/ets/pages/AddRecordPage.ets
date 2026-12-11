@@ -743,7 +743,7 @@ export struct AddRecordContent {
           Button('取消')
             .fontSize(16)
             .fontColor($r('app.color.text_medium'))
-            .backgroundColor($r('app.color.card_background'))
+            .backgroundColor($r('app.color.surface_secondary'))
             .layoutWeight(1)
             .height(52)
             .margin({ right: 10 })
@@ -808,7 +808,7 @@ struct AddRecordPage {
           Text('←').fontSize(22).fontColor($r('app.color.text_primary'));
         }
         .type(ButtonType.Circle)
-        .backgroundColor(Color.Transparent)
+        .backgroundColor($r('app.color.surface_secondary'))
         .width(40)
         .height(40)
         .attributeModifier(new GlassIcon())

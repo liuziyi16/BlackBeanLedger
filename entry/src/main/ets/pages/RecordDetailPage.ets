@@ -3,7 +3,7 @@ import { Record } from '../model/RecordModel';
 import { RecordDatabase } from '../database/RecordDatabase';
 import { getCategoryIcon, categoryLabel } from '../constants/CategoryConstants';
 import { DateUtil } from '../utils/DateUtil';
-import { GlassDanger, GlassIcon, GlassPrimary } from '../styles/GlassButton';
+import { GlassDanger, GlassGhost, GlassIcon } from '../styles/GlassButton';
 
 /** 详情页路由参数 */
 class DetailParams {
@@ -91,7 +91,7 @@ struct RecordDetailPage {
           Text('←').fontSize(22).fontColor($r('app.color.text_primary'));
         }
         .type(ButtonType.Circle)
-        .backgroundColor(Color.Transparent)
+        .backgroundColor($r('app.color.surface_secondary'))
         .width(40)
         .height(40)
         .attributeModifier(new GlassIcon())
@@ -195,21 +195,21 @@ struct RecordDetailPage {
         Button('编辑')
           .fontSize(16)
           .fontWeight(FontWeight.Medium)
-          .fontColor(Color.White)
+          .fontColor($r('app.color.text_primary'))
           .layoutWeight(1)
           .height(52)
-          .backgroundColor($r('app.color.income_green'))
+          .backgroundColor($r('app.color.surface_secondary'))
           .margin({ right: 6 })
-          .attributeModifier(new GlassPrimary())
+          .attributeModifier(new GlassGhost())
           .onClick(() => { this.onEdit(); });
 
         Button('删除')
           .fontSize(16)
           .fontWeight(FontWeight.Medium)
-          .fontColor(Color.White)
+          .fontColor($r('app.color.expense_red'))
           .layoutWeight(1)
           .height(52)
-          .backgroundColor($r('app.color.expense_red'))
+          .backgroundColor($r('app.color.category_bg_expense'))
           .margin({ left: 6 })
           .attributeModifier(new GlassDanger())
           .onClick(() => { this.showDeleteDialog(); });

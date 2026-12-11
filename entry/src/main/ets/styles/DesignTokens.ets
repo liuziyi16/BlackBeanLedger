@@ -64,6 +64,19 @@ export const BTN_RADIUS_ICON: number = 20;
 export const BTN_FONT_PRIMARY: number = 16;
 export const BTN_FONT_SECONDARY: number = 15;
 
+/** 按钮按压与阴影（v10，与 GlassButton.ets 的修饰器一致）—— 按压收柔（v3 是 0.96/0.92，偏跳）；
+ * 阴影一律用 $r('app.color.shadow_color') 中性色，不再用彩色光晕；
+ * 禁用态：修饰器没有禁用钩子，调用方在 .enabled(false) 的按钮上另加
+ * .opacity(BTN_DISABLED_OPACITY)，写在 .attributeModifier(...) 之后 */
+export const BTN_PRESS_SCALE: number = 0.97;
+export const BTN_ICON_PRESS_SCALE: number = 0.95;
+export const BTN_PRESS_OPACITY: number = 0.92;
+export const BTN_ICON_PRESS_OPACITY: number = 0.90;
+export const BTN_SHADOW_PRIMARY_RADIUS: number = 12;
+export const BTN_SHADOW_SOFT_RADIUS: number = 6;
+export const BTN_SHADOW_KEY_RADIUS: number = 4;
+export const BTN_DISABLED_OPACITY: number = 0.45;
+
 /** 弹窗尺寸系统（v3）—— 卡片圆角 24，标题 17pt 粗体，正文 14pt 次要色，按钮 48vp 高、等宽、间距 12 */
 export const DIALOG_RADIUS: number = 24;
 export const DIALOG_PADDING: number = 20;

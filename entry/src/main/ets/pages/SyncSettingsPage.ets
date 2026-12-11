@@ -5,6 +5,7 @@ import { SyncConfig, ServerEntry } from '../common/SyncConfig';
 import { SyncService, SyncResult } from '../common/SyncService';
 import { ServerSelector, ProbeResult } from '../common/ServerSelector';
 import { GlassGhost, GlassPrimary } from '../styles/GlassButton';
+import { BTN_DISABLED_OPACITY } from '../styles/DesignTokens';
 
 /**
  * 数据同步设置页
@@ -478,10 +479,11 @@ struct SyncSettingsPage {
               .fontWeight(FontWeight.Medium)
               .layoutWeight(1)
               .height(48)
-              .backgroundColor($r('app.color.card_background'))
+              .backgroundColor($r('app.color.surface_secondary'))
               .fontColor($r('app.color.text_primary'))
               .enabled(!this.probing && !this.busy)
               .attributeModifier(new GlassGhost())
+              .opacity(!this.probing && !this.busy ? 1 : BTN_DISABLED_OPACITY)
               .onClick(() => { this.onProbeAll(); });
 
             Button(this.busy ? '处理中…' : '立即同步')
@@ -490,8 +492,10 @@ struct SyncSettingsPage {
               .layoutWeight(1)
               .height(48)
               .backgroundColor($r('app.color.accent_orange'))
+              .fontColor(Color.White)
               .enabled(!this.busy)
               .attributeModifier(new GlassPrimary())
+              .opacity(!this.busy ? 1 : BTN_DISABLED_OPACITY)
               .onClick(() => { this.onSyncNow(); });
           }
           .width('100%')

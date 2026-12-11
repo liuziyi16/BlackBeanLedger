@@ -6,6 +6,7 @@ import { getCategoriesByType, CategoryItem } from '../constants/CategoryConstant
 import { image } from '@kit.ImageKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { GlassGhost, GlassIcon } from '../styles/GlassButton';
+import { BTN_DISABLED_OPACITY } from '../styles/DesignTokens';
 
 /** 环形图颜色 */
 const RING_COLORS: string[] = [
@@ -202,7 +203,7 @@ struct ExportChartPage {
           Text('←').fontSize(22).fontColor($r('app.color.text_primary'));
         }
         .type(ButtonType.Circle)
-        .backgroundColor(Color.Transparent)
+        .backgroundColor($r('app.color.surface_secondary'))
         .width(40).height(40)
         .attributeModifier(new GlassIcon())
         .onClick(() => { router.back(); });
@@ -220,11 +221,12 @@ struct ExportChartPage {
             .fontWeight(FontWeight.Medium)
             .fontColor(this.chartItems.length > 0 ? $r('app.color.accent_blue') : $r('app.color.text_light'));
         }
-        .backgroundColor(Color.Transparent)
+        .backgroundColor($r('app.color.surface_secondary'))
         .height(40)
         .padding({ left: 16, right: 16 })
         .enabled(this.chartItems.length > 0 && !this.isLoading)
         .attributeModifier(new GlassGhost())
+        .opacity(this.chartItems.length > 0 && !this.isLoading ? 1 : BTN_DISABLED_OPACITY)
         .onClick(() => { this.saveChartSnapshot(); });
       }
       .width('100%')
