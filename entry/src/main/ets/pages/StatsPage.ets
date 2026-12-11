@@ -5,7 +5,7 @@ import { RecordDatabase } from '../database/RecordDatabase';
 import { DateUtil } from '../utils/DateUtil';
 import { getCategoriesByType, CategoryItem, categoryLabel } from '../constants/CategoryConstants';
 import { GlassIcon } from '../styles/GlassButton';
-import { RADIUS_CARD_LARGE } from '../styles/DesignTokens';
+import { RADIUS_CARD, RADIUS_CARD_LARGE } from '../styles/DesignTokens';
 
 /** 统计维度 */
 type StatDimension = 'year' | 'month' | 'day';
@@ -25,6 +25,42 @@ class CategoryStat {
   color: string = '';
 }
 
+/** 单月趋势点（v6） */
+class MonthTrendPoint {
+  key: string = '';
+  label: string = '';
+  expense: number = 0;
+  income: number = 0;
+  isCurrent: boolean = false;
+}
+
+/** 单月收支合计（v6：趋势与对比共用的按月聚合） */
+class MonthTotal {
+  expense: number = 0;
+  income: number = 0;
+}
+
+/**
+ * 月度对比数据（v6）
+ * 百分比只在有上期数据时有效：上期无数据或为 0 时对应 has* 为 false，界面显示“—”，
+ * 绝不出现除零、Infinity 或 NaN。
+ */
+class ComparisonData {
+  momExpense: number = 0;
+  hasMomExpense: boolean = false;
+  momIncome: number = 0;
+  hasMomIncome: boolean = false;
+  yoyExpense: number = 0;
+  hasYoyExpense: boolean = false;
+  yoyIncome: number = 0;
+  hasYoyIncome: boolean = false;
+  dailyAvgExpense: number = 0;
+  forecastExpense: number = 0;
+  isCurrentMonth: boolean = false;
+  daysElapsed: number = 0;
+  daysInMonth: number = 0;
+}
+
 /** 环形图颜色 */
 const RING_COLORS: string[] = [
   '#FF7A29', '#FF5C6C', '#F0508C', '#8B5CF6',
@@ -42,6 +78,16 @@ const RING_COLORS: string[] = [
 export struct StatsContent {
   @State totalExpense: number = 0;
   @State totalIncome: number = 0;
+  /** v6：月度趋势（默认近 12 个月，可切 6 个月） */
+  @State trendPoints: MonthTrendPoint[] = [];
+  @State trendWindow: number = 12;
+  @State trendMax: number = 0;
+  /** v6：月度对比（仅按月维度显示） */
+  @State comparison: ComparisonData = new ComparisonData();
+  private trendSettings: RenderingContextSettings = new RenderingContextSettings(true);
+  private trendContext: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.trendSettings);
+  /** v6：按月聚合（YYYY-MM → 收支合计），一次 loadStats 算好，供趋势与对比共用 */
+  private monthTotals: Map<string, MonthTotal> = new Map();
   /** 数字滚动动画显示值 */
   @State displayExpense: number = 0;
   @State displayIncome: number = 0;
@@ -344,9 +390,14 @@ export struct StatsContent {
       this.totalIncome = income;
       this.animateNumbers();
       this.categoryStats = this.buildCategoryStats(expenseRecords);
+      // v6：一次遍历聚合出各月收支，趋势与对比共用，不再额外查库
+      this.buildMonthTotals();
+      this.buildTrendPoints();
+      this.comparison = this.computeComparison();
 
       setTimeout(() => {
         this.drawRingChart();
+        this.drawTrendChart();
       }, 100);
     } catch (err) {
       console.error(`统计页数据加载失败: ${JSON.stringify(err)}`);
@@ -387,6 +438,158 @@ export struct StatsContent {
       s.color = RING_COLORS[i % RING_COLORS.length];
     });
     return stats;
+  }
+
+  /** v6：把“YYYY-MM”平移 delta 个月（处理 1 月↔去年 12 月的跨年边界） */
+  private shiftMonthKey(key: string, delta: number): string {
+    const parts: string[] = key.split('-');
+    if (parts.length !== 2) {
+      return '';
+    }
+    const year: number = parseInt(parts[0]);
+    const month: number = parseInt(parts[1]);
+    if (Number.isNaN(year) || Number.isNaN(month) || month < 1 || month > 12) {
+      return '';
+    }
+    const total: number = year * 12 + (month - 1) + delta;
+    const newYear: number = Math.floor(total / 12);
+    const newMonth: number = total - newYear * 12 + 1;
+    return `${newYear}-${String(newMonth).padStart(2, '0')}`;
+  }
+
+  /** v6：某年某月共多少天（month 为 1–12） */
+  private daysInMonthOf(year: number, month: number): number {
+    return new Date(year, month, 0).getDate();
+  }
+
+  /** v6：一次遍历 allRecords，按月聚合收支（趋势与对比共用，不再额外查库） */
+  private buildMonthTotals(): void {
+    const totals: Map<string, MonthTotal> = new Map();
+    for (const r of this.allRecords) {
+      const key: string = r.date.substring(0, 7);
+      if (key.length !== 7) {
+        continue;
+      }
+      let t: MonthTotal | undefined = totals.get(key);
+      if (t === undefined) {
+        t = new MonthTotal();
+        totals.set(key, t);
+      }
+      if (r.type === 'income') {
+        t.income += r.amount;
+      } else {
+        t.expense += r.amount;
+      }
+    }
+    this.monthTotals = totals;
+  }
+
+  /** v6：按当前 trendWindow 生成趋势点（锚定本月往前数，无记录的月份补 0，不跳过） */
+  private buildTrendPoints(): void {
+    const now: Date = new Date();
+    const currentKey: string = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const points: MonthTrendPoint[] = [];
+    let maxValue: number = 0;
+    for (let i: number = this.trendWindow - 1; i >= 0; i--) {
+      const key: string = this.shiftMonthKey(currentKey, -i);
+      if (key.length === 0) {
+        continue;
+      }
+      const t: MonthTotal | undefined = this.monthTotals.get(key);
+      const p: MonthTrendPoint = new MonthTrendPoint();
+      p.key = key;
+      p.label = `${parseInt(key.substring(5, 7))}月`;
+      p.expense = t !== undefined ? t.expense : 0;
+      p.income = t !== undefined ? t.income : 0;
+      p.isCurrent = key === currentKey;
+      points.push(p);
+      maxValue = Math.max(maxValue, p.expense, p.income);
+    }
+    this.trendPoints = points;
+    this.trendMax = maxValue;
+  }
+
+  /** v6：切换趋势窗口（6 / 12 个月），只重算内存数据并重画，不查库 */
+  private switchTrendWindow(window: number): void {
+    if (window !== 6 && window !== 12) {
+      return;
+    }
+    if (this.trendWindow === window) {
+      return;
+    }
+    this.trendWindow = window;
+    this.buildTrendPoints();
+    setTimeout(() => {
+      this.drawTrendChart();
+    }, 50);
+  }
+
+  /** v6：百分比变化（本期 vs 上期）；上期无数据或为 0 时返回 null，界面显示“—” */
+  private pctChange(current: number, previous: number | undefined): number | null {
+    if (previous === undefined || previous <= 0) {
+      return null;
+    }
+    return ((current - previous) / previous) * 100;
+  }
+
+  /** v6：按当前选中的月份算对比数据；仅按月维度有意义，其他维度返回空数据 */
+  private computeComparison(): ComparisonData {
+    const result: ComparisonData = new ComparisonData();
+    if (this.dimension !== 'month' || this.selectedKey.length !== 7) {
+      return result;
+    }
+    const parts: string[] = this.selectedKey.split('-');
+    const year: number = parseInt(parts[0]);
+    const month: number = parseInt(parts[1]);
+    if (Number.isNaN(year) || Number.isNaN(month)) {
+      return result;
+    }
+    const now: Date = new Date();
+    const currentKey: string = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    result.isCurrentMonth = this.selectedKey === currentKey;
+    result.daysInMonth = this.daysInMonthOf(year, month);
+    result.daysElapsed = result.isCurrentMonth ? now.getDate() : result.daysInMonth;
+
+    const cur: MonthTotal | undefined = this.monthTotals.get(this.selectedKey);
+    const curExpense: number = cur !== undefined ? cur.expense : 0;
+    const curIncome: number = cur !== undefined ? cur.income : 0;
+
+    const prevKey: string = this.shiftMonthKey(this.selectedKey, -1);
+    const prev: MonthTotal | undefined = prevKey.length > 0 ? this.monthTotals.get(prevKey) : undefined;
+    const momE: number | null = this.pctChange(curExpense, prev !== undefined ? prev.expense : undefined);
+    if (momE !== null) {
+      result.momExpense = momE;
+      result.hasMomExpense = true;
+    }
+    const momI: number | null = this.pctChange(curIncome, prev !== undefined ? prev.income : undefined);
+    if (momI !== null) {
+      result.momIncome = momI;
+      result.hasMomIncome = true;
+    }
+
+    const yoyKey: string = `${year - 1}-${String(month).padStart(2, '0')}`;
+    const yoy: MonthTotal | undefined = this.monthTotals.get(yoyKey);
+    const yoyE: number | null = this.pctChange(curExpense, yoy !== undefined ? yoy.expense : undefined);
+    if (yoyE !== null) {
+      result.yoyExpense = yoyE;
+      result.hasYoyExpense = true;
+    }
+    const yoyI: number | null = this.pctChange(curIncome, yoy !== undefined ? yoy.income : undefined);
+    if (yoyI !== null) {
+      result.yoyIncome = yoyI;
+      result.hasYoyIncome = true;
+    }
+
+    result.dailyAvgExpense = result.daysElapsed > 0 ? curExpense / result.daysElapsed : 0;
+    result.forecastExpense = result.isCurrentMonth ? result.dailyAvgExpense * result.daysInMonth : 0;
+    return result;
+  }
+
+  /** v6：百分比格式化（+12.3% / -5.0% / 0.0%） */
+  private formatPct(pct: number): string {
+    const v: number = Math.abs(pct) < 0.05 ? 0 : pct;
+    const sign: string = v > 0 ? '+' : '';
+    return `${sign}${v.toFixed(1)}%`;
   }
 
   /**
@@ -435,6 +638,45 @@ export struct StatsContent {
     }
   }
 
+  /**
+   * v6：绘制月度趋势柱状图（支出红柱 + 收入绿柱，每月一组）
+   * 月份标签用 ArkUI Text 画在 Canvas 下方，不走 Canvas 字体接口；
+   * Canvas 只画矩形与基线。颜色用十六进制字面量（Canvas 不接受 $r 资源）。
+   */
+  private drawTrendChart(): void {
+    const ctx: CanvasRenderingContext2D = this.trendContext;
+    const width: number = 320;
+    const height: number = 160;
+    ctx.clearRect(0, 0, width, height);
+    const points: MonthTrendPoint[] = this.trendPoints;
+    const baseY: number = height - 1;
+    if (points.length === 0 || this.trendMax <= 0) {
+      // 无数据：只画一条基线，空态文字由 UI 层显示
+      ctx.fillStyle = 'rgba(142,142,147,0.4)';
+      ctx.fillRect(0, baseY, width, 1);
+      return;
+    }
+    const topPad: number = 8;
+    const maxBarHeight: number = height - topPad - 2;
+    const groupWidth: number = width / points.length;
+    const barWidth: number = points.length > 6 ? 9 : 16;
+    const barGap: number = 2;
+    for (let i: number = 0; i < points.length; i++) {
+      const p: MonthTrendPoint = points[i];
+      const groupX: number = i * groupWidth;
+      const pairWidth: number = barWidth * 2 + barGap;
+      const startX: number = groupX + (groupWidth - pairWidth) / 2;
+      const expenseHeight: number = (p.expense / this.trendMax) * maxBarHeight;
+      const incomeHeight: number = (p.income / this.trendMax) * maxBarHeight;
+      ctx.fillStyle = '#E5484D';
+      ctx.fillRect(startX, baseY - expenseHeight, barWidth, expenseHeight);
+      ctx.fillStyle = '#22A06B';
+      ctx.fillRect(startX + barWidth + barGap, baseY - incomeHeight, barWidth, incomeHeight);
+    }
+    ctx.fillStyle = 'rgba(142,142,147,0.4)';
+    ctx.fillRect(0, baseY, width, 1);
+  }
+
   build() {
     Column() {
       // 维度 + 周期选择器
@@ -444,6 +686,14 @@ export struct StatsContent {
         Column() {
           // 周期总览
           this.buildMonthlyOverview();
+
+          // v6：月度对比（仅按月维度）
+          if (this.dimension === 'month') {
+            this.buildComparisonRow();
+          }
+
+          // v6：月度趋势（近 6 / 12 个月，锚定本月）
+          this.buildTrendArea();
 
           // 环形图
           this.buildRingArea();
@@ -613,6 +863,217 @@ export struct StatsContent {
     .borderRadius(RADIUS_CARD_LARGE)
     .clip(true)
     .shadow({ radius: 16, color: '#3317171C', offsetY: 6 });
+  }
+
+  /**
+   * v6：月度对比卡（仅按月维度）
+   * 环比 / 同比看支出与收入的变化（支出多了标红、少了标绿；收入反之），
+   * 日均看当月每天平均花多少；本月另附一行“按当前速度，月底预计支出”。
+   * 上期无数据或为 0 时显示“—”，不做除零运算。
+   */
+  @Builder
+  buildComparisonRow() {
+    Column() {
+      Row() {
+        // 环比
+        Column() {
+          Text('环比')
+            .fontSize(11)
+            .fontColor($r('app.color.text_secondary'))
+            .margin({ bottom: 2 });
+          Text(this.comparison.hasMomExpense ? this.formatPct(this.comparison.momExpense) : '—')
+            .fontSize(16)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(!this.comparison.hasMomExpense ? $r('app.color.text_secondary') :
+              (this.comparison.momExpense > 0 ? $r('app.color.expense_red') : $r('app.color.income_green')));
+          Text(this.comparison.hasMomIncome ? `收入 ${this.formatPct(this.comparison.momIncome)}` : '收入 —')
+            .fontSize(11)
+            .fontColor($r('app.color.text_secondary'))
+            .margin({ top: 2 });
+        }
+        .alignItems(HorizontalAlign.Center)
+        .layoutWeight(1);
+
+        Divider().vertical(true).height(36).color($r('app.color.divider'));
+
+        // 同比
+        Column() {
+          Text('同比')
+            .fontSize(11)
+            .fontColor($r('app.color.text_secondary'))
+            .margin({ bottom: 2 });
+          Text(this.comparison.hasYoyExpense ? this.formatPct(this.comparison.yoyExpense) : '—')
+            .fontSize(16)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(!this.comparison.hasYoyExpense ? $r('app.color.text_secondary') :
+              (this.comparison.yoyExpense > 0 ? $r('app.color.expense_red') : $r('app.color.income_green')));
+          Text(this.comparison.hasYoyIncome ? `收入 ${this.formatPct(this.comparison.yoyIncome)}` : '收入 —')
+            .fontSize(11)
+            .fontColor($r('app.color.text_secondary'))
+            .margin({ top: 2 });
+        }
+        .alignItems(HorizontalAlign.Center)
+        .layoutWeight(1);
+
+        Divider().vertical(true).height(36).color($r('app.color.divider'));
+
+        // 日均支出
+        Column() {
+          Text('日均支出')
+            .fontSize(11)
+            .fontColor($r('app.color.text_secondary'))
+            .margin({ bottom: 2 });
+          Text('¥' + this.formatAmount(this.comparison.dailyAvgExpense))
+            .fontSize(16)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis });
+          Text(this.comparison.isCurrentMonth ?
+            `本月已过 ${this.comparison.daysElapsed} 天` : `共 ${this.comparison.daysInMonth} 天`)
+            .fontSize(11)
+            .fontColor($r('app.color.text_secondary'))
+            .margin({ top: 2 });
+        }
+        .alignItems(HorizontalAlign.Center)
+        .layoutWeight(1);
+      }
+      .width('100%');
+
+      // 本月才有“月底预计”：按当前日均 × 本月天数
+      if (this.comparison.isCurrentMonth) {
+        Row() {
+          Text('按当前速度，月底预计支出 ')
+            .fontSize(12)
+            .fontColor($r('app.color.text_secondary'));
+          Text('¥' + this.formatAmount(this.comparison.forecastExpense))
+            .fontSize(12)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary'));
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.Center)
+        .margin({ top: 10 });
+      }
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+    .backgroundColor($r('app.color.card_background'))
+    .borderRadius(RADIUS_CARD)
+    .border({ width: 1, color: $r('app.color.border_soft') })
+    .shadow({ radius: 12, color: $r('app.color.shadow_color'), offsetY: 4 })
+    .margin({ left: 16, right: 16, top: 4, bottom: 4 });
+  }
+
+  /**
+   * v6：月度趋势卡（近 6 / 12 个月收支柱状图，锚定本月）
+   * 放在总览与对比之下、环形图之上：先看本月怎么样，再看最近一年怎么走，
+   * 最后看本月钱花在了哪些分类上。
+   */
+  @Builder
+  buildTrendArea() {
+    Column() {
+      Row() {
+        Text('收支趋势')
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary'));
+
+        Blank();
+
+        // 6 / 12 个月切换
+        Text('近6个月')
+          .fontSize(12)
+          .fontWeight(this.trendWindow === 6 ? FontWeight.Bold : FontWeight.Normal)
+          .fontColor(this.trendWindow === 6 ? Color.White : $r('app.color.text_secondary'))
+          .backgroundColor(this.trendWindow === 6 ?
+            $r('app.color.accent_orange') : $r('app.color.surface_secondary'))
+          .borderRadius(14)
+          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+          .margin({ right: 6 })
+          .onClick(() => { this.switchTrendWindow(6); });
+        Text('近12个月')
+          .fontSize(12)
+          .fontWeight(this.trendWindow === 12 ? FontWeight.Bold : FontWeight.Normal)
+          .fontColor(this.trendWindow === 12 ? Color.White : $r('app.color.text_secondary'))
+          .backgroundColor(this.trendWindow === 12 ?
+            $r('app.color.accent_orange') : $r('app.color.surface_secondary'))
+          .borderRadius(14)
+          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+          .onClick(() => { this.switchTrendWindow(12); });
+      }
+      .width('100%');
+
+      // 图例 + 峰值
+      Row() {
+        Row()
+          .width(8)
+          .height(8)
+          .borderRadius(4)
+          .backgroundColor('#E5484D');
+        Text('支出')
+          .fontSize(11)
+          .fontColor($r('app.color.text_secondary'))
+          .margin({ left: 4, right: 12 });
+        Row()
+          .width(8)
+          .height(8)
+          .borderRadius(4)
+          .backgroundColor('#22A06B');
+        Text('收入')
+          .fontSize(11)
+          .fontColor($r('app.color.text_secondary'))
+          .margin({ left: 4 });
+
+        Blank();
+
+        Text(this.trendMax > 0 ? `最高 ¥${this.formatAmount(this.trendMax)}` : '')
+          .fontSize(11)
+          .fontColor($r('app.color.text_secondary'));
+      }
+      .width('100%')
+      .margin({ top: 10, bottom: 4 });
+
+      if (this.trendMax <= 0) {
+        Column() {
+          Text('📊')
+            .fontSize(48)
+            .margin({ bottom: 8 });
+          Text(this.isLoading ? '加载中…' : '暂无趋势数据')
+            .fontSize(14)
+            .fontColor($r('app.color.text_secondary'));
+        }
+        .width('100%')
+        .height(160)
+        .justifyContent(FlexAlign.Center);
+      } else {
+        Canvas(this.trendContext)
+          .width(320)
+          .height(160)
+          .backgroundColor(Color.Transparent);
+
+        // 月份标签（Canvas 下方，用 ArkUI Text 画，不走 Canvas 字体接口）
+        Row() {
+          ForEach(this.trendPoints, (p: MonthTrendPoint) => {
+            Text(p.label)
+              .fontSize(10)
+              .fontWeight(p.isCurrent ? FontWeight.Bold : FontWeight.Normal)
+              .fontColor(p.isCurrent ? $r('app.color.accent_orange') : $r('app.color.text_secondary'))
+              .layoutWeight(1)
+              .textAlign(TextAlign.Center);
+          }, (p: MonthTrendPoint) => p.key);
+        }
+        .width(320)
+        .margin({ top: 2 });
+      }
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+    .backgroundColor($r('app.color.card_background'))
+    .borderRadius(RADIUS_CARD)
+    .border({ width: 1, color: $r('app.color.border_soft') })
+    .shadow({ radius: 12, color: $r('app.color.shadow_color'), offsetY: 4 })
+    .margin({ left: 16, right: 16, top: 8, bottom: 4 });
   }
 
   /**
