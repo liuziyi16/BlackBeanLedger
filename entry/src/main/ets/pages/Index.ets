@@ -729,9 +729,18 @@ struct Index {
     this.dateDialogController.open();
   }
 
-  /** 跳转到指定日期的分组 */
+  /** 跳转到指定日期的分组；v9：同时把结余框联动到所选日期所在的月份 */
   private jumpToDate(d: Date): void {
     const key: string = DateUtil.formatDate(d);
+    // 联动：结余框（statYear/statMonth + 月度统计）切到所选日期所在的月，与 ‹ › 切月一致；
+    // 同月内跳转不重复加载，只保留原来的滚动 + 高亮
+    const y: number = d.getFullYear();
+    const m: number = d.getMonth() + 1;
+    if (this.statYear !== y || this.statMonth !== m) {
+      this.statYear = y;
+      this.statMonth = m;
+      this.loadMonthStats(y, m);
+    }
     const idx: number = this.groupDateParts.indexOf(key);
     if (idx >= 0) {
       this.selectedDate = key;
@@ -1216,49 +1225,63 @@ struct Index {
   @Builder
   buildControlRow() {
     Row() {
-      // 上个月（原来在结余框内部左上角）
-      Button() {
-        Text('‹').fontSize(20).fontColor($r('app.color.text_primary'))
-      }
-      .type(ButtonType.Circle)
-      .width(36).height(36)
-      .backgroundColor(Color.Transparent)
-      .margin({ left: 2, right: 2 })
-      .attributeModifier(new GlassIcon())
-      .onClick(() => { this.changeStatMonth(-1); });
-
-      // 月份（点开日期选择器定位某天；原来在旧标题栏左侧）
+      // v9：月份紧凑组 —— ‹ + 月份 + › 贴在一起，组内 Blank 吃掉剩余空间。
+      // 之前月份 Row 带 layoutWeight(1)，把 › 顶到行尾，右边留出一大段空隙。
       Row() {
-        Text(this.monthTitle)
-          .fontSize(16)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis });
-        Stack() {
-          this.calendarIconView()
+        // 上个月（原来在结余框内部左上角）
+        Button() {
+          Text('‹').fontSize(20).fontColor($r('app.color.text_primary'))
         }
-        .width(14)
-        .height(16)
-        .margin({ left: 6 });
+        .type(ButtonType.Circle)
+        .width(36).height(36)
+        .backgroundColor(Color.Transparent)
+        .margin({ left: 2, right: 2 })
+        .attributeModifier(new GlassIcon())
+        .onClick(() => { this.changeStatMonth(-1); });
+
+        // 月份（点开日期选择器定位某天；原来在旧标题栏左侧）
+        // 窄屏时 flexShrink(1) 让月份文字先缩（省略号），‹ › 与右端按钮不被挤掉
+        Row() {
+          Text(this.monthTitle)
+            .fontSize(16)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis });
+          Stack() {
+            this.calendarIconView()
+          }
+          .width(14)
+          .height(16)
+          .margin({ left: 6 });
+        }
+        .height(36)
+        .alignItems(VerticalAlign.Center)
+        .flexShrink(1)
+        .margin({ left: 2, right: 2 })
+        .onClick(() => {
+          this.openDatePicker();
+        });
+
+        // 下个月（原来在结余框内部）：紧贴月份文字，与 ‹ 的间距同为 2vp
+        Button() {
+          Text('›').fontSize(20).fontColor($r('app.color.text_primary'))
+        }
+        .type(ButtonType.Circle)
+        .width(36).height(36)
+        .backgroundColor(Color.Transparent)
+        .margin({ left: 2, right: 2 })
+        .attributeModifier(new GlassIcon())
+        .onClick(() => { this.changeStatMonth(1); });
+
+        // 组内留白：吃掉控制行剩余宽度，把眼睛 / 搜索 / 折叠顶到右端
+        Blank()
+          .layoutWeight(1);
       }
       .layoutWeight(1)
       .height(36)
       .alignItems(VerticalAlign.Center)
-      .onClick(() => {
-        this.openDatePicker();
-      });
-
-      // 下个月（原来在结余框内部）
-      Button() {
-        Text('›').fontSize(20).fontColor($r('app.color.text_primary'))
-      }
-      .type(ButtonType.Circle)
-      .width(36).height(36)
-      .backgroundColor(Color.Transparent)
-      .margin({ left: 2, right: 2 })
-      .attributeModifier(new GlassIcon())
-      .onClick(() => { this.changeStatMonth(1); });
+      .justifyContent(FlexAlign.Start);
 
       // 隐藏金额（原来在结余框内部右上角）
       Button() {
@@ -1951,12 +1974,12 @@ struct Index {
           .width('100%')
           .margin({ bottom: 2 });
         Text(this.hideAmount ? '¥ ****' : '¥' + this.formatAmount(this.animBalance))
-          .fontSize(42)
+          .fontSize(34)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_on_dark'))
           .fontFamily('HarmonyOS Sans')
           .width('100%')
-          .margin({ bottom: 16 });
+          .margin({ bottom: 10 });
 
         // 底部：收入 / 支出 —— 两个玻璃胶囊
         Row() {
@@ -1965,32 +1988,32 @@ struct Index {
               Row().width(8).height(8).borderRadius(4).backgroundColor($r('app.color.income_green'));
               Text('收入').fontSize(12).fontColor($r('app.color.text_on_dark_secondary')).margin({ left: 6 });
             }
-            .margin({ bottom: 4 });
+            .margin({ bottom: 3 });
             Text(this.hideAmount ? '****' : this.formatAmount(this.animIncome))
-              .fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.income_green'));
+              .fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.income_green'));
           }
           .layoutWeight(1)
           .alignItems(HorizontalAlign.Start)
           .backgroundColor('#29FFFFFF')
           .border({ width: 1, color: '#2EFFFFFF' })
           .borderRadius(16)
-          .padding({ left: 14, right: 14, top: 10, bottom: 10 });
+          .padding({ left: 14, right: 14, top: 8, bottom: 8 });
 
           Column() {
             Row() {
               Row().width(8).height(8).borderRadius(4).backgroundColor($r('app.color.expense_red'));
               Text('支出').fontSize(12).fontColor($r('app.color.text_on_dark_secondary')).margin({ left: 6 });
             }
-            .margin({ bottom: 4 });
+            .margin({ bottom: 3 });
             Text(this.hideAmount ? '****' : this.formatAmount(this.animExpense))
-              .fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.expense_red'));
+              .fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.expense_red'));
           }
           .layoutWeight(1)
           .alignItems(HorizontalAlign.Start)
           .backgroundColor('#29FFFFFF')
           .border({ width: 1, color: '#2EFFFFFF' })
           .borderRadius(16)
-          .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+          .padding({ left: 14, right: 14, top: 8, bottom: 8 })
           .margin({ left: 10 });
         }
         .width('100%');
@@ -2023,7 +2046,7 @@ struct Index {
       }
       .width('100%')
       .height(this.monthlyBudget > 0 ? HERO_CARD_HEIGHT + 40 : HERO_CARD_HEIGHT)
-      .padding({ left: 20, right: 20, top: 14, bottom: 12 });
+      .padding({ left: 20, right: 20, top: 12, bottom: 10 });
     }
     .width('100%')
     .padding({ left: 16, right: 16, bottom: 6 })
@@ -2060,7 +2083,7 @@ struct Index {
     Row() {
       Stack() {
         Text(getCategoryIcon(record.category, record.type))
-          .fontSize(19);
+          .fontSize(18);
       }
       .width(RECORD_CARD_ICON_SIZE)
       .height(RECORD_CARD_ICON_SIZE)

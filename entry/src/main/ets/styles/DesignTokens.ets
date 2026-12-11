@@ -21,9 +21,10 @@ export const RADIUS_PILL: number = 28;
 export const RADIUS_CHIP: number = 16;
 export const RADIUS_TILE: number = 12;
 
-/** 明细记录卡（v5）—— 每条记录一张独立浮卡：64vp 高、圆角 20、左右边距 16、卡间 6vp */
-export const RECORD_CARD_HEIGHT: number = 64;
-export const RECORD_CARD_ICON_SIZE: number = 40;
+/** 明细记录卡（v5：64vp；v9：56vp）—— 每条记录一张独立浮卡：圆角 20、左右边距 16、卡间 6vp；
+ * v9 收矮：图标 40→36、图标字 19→18pt，卡片内容约 40vp（分类 15pt + 明细/备注行），56vp 仍有约 16vp 余量 */
+export const RECORD_CARD_HEIGHT: number = 56;
+export const RECORD_CARD_ICON_SIZE: number = 36;
 export const RECORD_CARD_GAP: number = 6;
 export const RECORD_CARD_MARGIN_H: number = 16;
 
@@ -48,8 +49,10 @@ export const SHADOW_CARD_OFFSET_Y: number = 4;
 export const SHADOW_FLOAT_RADIUS: number = 20;
 export const SHADOW_FLOAT_OFFSET_Y: number = 8;
 
-/** 首页统计卡片高度（vp）—— v8：月份行抽到卡片下方控制行后收矮 16（208→192）；内容约 152vp + 内边距 26vp ≈ 178vp，仍有约 14vp 余量；有预算时 +40 不变 */
-export const HERO_CARD_HEIGHT: number = 192;
+/** 首页统计卡片高度（vp）—— v8：208→192；v9：192→168（结余大字 42→34pt、下边距 16→10，
+ * 胶囊内边距 10→8、胶囊金额 17→16pt、卡片内边距 14/12→12/10）；
+ * 内容约 130vp（结余行 19 + 大字 55 + 胶囊 56）+ 内边距 22vp ≈ 152vp，仍有约 16vp 余量；有预算时 +40 不变 */
+export const HERO_CARD_HEIGHT: number = 168;
 
 /** 按钮尺寸系统（v3，与 GlassButton.ets 的修饰器一致） */
 export const BTN_PRIMARY_HEIGHT: number = 52;
