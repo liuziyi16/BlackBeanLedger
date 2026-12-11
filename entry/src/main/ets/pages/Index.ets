@@ -35,6 +35,17 @@ class RecordGroup {
   records: Record[] = [];
 }
 
+/**
+ * v7：筛选/搜索小计 —— 已过滤记录的条数 + 收入 + 支出。
+ * ArkTS 要求具名类型，不用内联对象字面量类型。
+ */
+@Observed
+class FilterSubtotal {
+  count: number = 0;
+  income: number = 0;
+  expense: number = 0;
+}
+
 /** LazyForEach 数据源 */
 class RecordGroupDataSource implements IDataSource {
   private groups: RecordGroup[] = [];
@@ -135,6 +146,10 @@ struct Index {
   @State searchMode: boolean = false;
   /** 搜索命中的记录条数 */
   @State resultCount: number = 0;
+  /** 防抖后实际生效的搜索词（小计条的显隐跟它走，不跟输入框每敲一字走） */
+  @State appliedSearchText: string = '';
+  /** 当前筛选/搜索结果的小计：条数 + 收入 + 支出（仅筛选或搜索激活时展示） */
+  @State filterSubtotal: FilterSubtotal = new FilterSubtotal();
   /** 最近一次通过日期选择器定位到的日期（YYYY-MM-DD），用于分组头高亮 */
   @State selectedDate: string = '';
   /** 组合筛选：日期范围前缀（''=全部 / 'YYYY' / 'YYYY-MM' / 'YYYY-MM-DD'） */
@@ -485,9 +500,48 @@ struct Index {
     }
     this.groupDateParts = parts;
     this.resultCount = list.length;
+    this.appliedSearchText = q;
+    this.filterSubtotal = this.calcFilterSubtotal(list);
     this.dataSource.setData(groups);
     this.dataVersion++;
     this.isEmpty = groups.length === 0;
+  }
+
+  /** 筛选/搜索是否激活：有（已生效的）关键词或任一筛选条件即激活，小计条随之显示 */
+  private isFilterActive(): boolean {
+    if (this.appliedSearchText.length > 0) {
+      return true;
+    }
+    if (this.filterDatePrefix.length > 0 || this.filterDetail.length > 0 ||
+      this.filterType.length > 0 || this.filterCategory.length > 0) {
+      return true;
+    }
+    if (this.filterProjects.length > 0 || this.filterDetails.length > 0) {
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * 对已过滤的记录求小计：条数 + 收入 + 支出（与列表同一批内存数据，不重新查库）。
+   * 按「分」整数累加再除以 100，避免浮点逐笔相加的 0.01 误差（金额本身已是两位小数）。
+   */
+  private calcFilterSubtotal(list: Record[]): FilterSubtotal {
+    const subtotal: FilterSubtotal = new FilterSubtotal();
+    let incomeCents: number = 0;
+    let expenseCents: number = 0;
+    for (const r of list) {
+      const cents: number = Math.round(r.amount * 100);
+      if (r.type === 'income') {
+        incomeCents += cents;
+      } else {
+        expenseCents += cents;
+      }
+    }
+    subtotal.count = list.length;
+    subtotal.income = incomeCents / 100;
+    subtotal.expense = expenseCents / 100;
+    return subtotal;
   }
 
   /**
@@ -719,13 +773,18 @@ struct Index {
             if (!this.searchMode && !this.isTopCollapsed) {
               this.buildStatsCard();
             } else if (this.searchMode) {
-              Row() {
-                Text(`共 ${this.resultCount} 条匹配`)
-                  .fontSize(12)
-                  .fontColor($r('app.color.text_secondary'));
+              // v7：筛选/搜索激活时显示小计条（条数 + 支出 + 收入），否则沿用原来的匹配条数
+              if (this.isFilterActive()) {
+                this.buildFilterSubtotal();
+              } else {
+                Row() {
+                  Text(`共 ${this.resultCount} 条匹配`)
+                    .fontSize(12)
+                    .fontColor($r('app.color.text_secondary'));
+                }
+                .width('100%')
+                .padding({ left: 16, right: 16, bottom: 8 });
               }
-              .width('100%')
-              .padding({ left: 16, right: 16, bottom: 8 });
             }
 
             // 记录列表
@@ -1245,6 +1304,37 @@ struct Index {
     }
     .width(16)
     .height(16)
+  }
+
+  /**
+   * v7：筛选/搜索小计条 —— 仅在筛选或搜索激活时出现，显示已过滤记录的
+   * 条数 + 支出小计 + 收入小计（与列表同一批已过滤数据，不重新查库）。
+   * 隐藏金额开启时金额显示 ¥ ****，条数照常显示；与防抖后的搜索结果同步更新。
+   */
+  @Builder
+  buildFilterSubtotal() {
+    Row() {
+      Text(`共 ${this.filterSubtotal.count} 条`)
+        .fontSize(12)
+        .fontColor($r('app.color.text_secondary'));
+      Blank();
+      Text('支出 ')
+        .fontSize(12)
+        .fontColor($r('app.color.text_secondary'));
+      Text(this.hideAmount ? '¥ ****' : '¥' + this.formatAmount(this.filterSubtotal.expense))
+        .fontSize(12)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.expense_red'));
+      Text('  收入 ')
+        .fontSize(12)
+        .fontColor($r('app.color.text_secondary'));
+      Text(this.hideAmount ? '¥ ****' : '¥' + this.formatAmount(this.filterSubtotal.income))
+        .fontSize(12)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.income_green'));
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, bottom: 8 });
   }
 
   /** 组合筛选面板：日期范围 + 明细 + 收支类型 + 关键词，可任意叠加 */
