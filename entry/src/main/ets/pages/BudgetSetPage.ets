@@ -2,7 +2,7 @@ import { promptAction, router } from '@kit.ArkUI';
 import { BudgetPreferences } from '../utils/BudgetPreferences';
 import { RecordDatabase } from '../database/RecordDatabase';
 import { DateUtil } from '../utils/DateUtil';
-import { GlassGhost, GlassIcon } from '../styles/GlassButton';
+import { GlassDanger, GlassGhost, GlassIcon } from '../styles/GlassButton';
 
 /**
  * 预算设置页 —— 用户可以设置/修改月度支出预算
@@ -86,7 +86,7 @@ struct BudgetSetPage {
           Text('←').fontSize(22).fontColor($r('app.color.text_primary'));
         }
         .type(ButtonType.Circle)
-        .backgroundColor(Color.Transparent)
+        .backgroundColor($r('app.color.surface_secondary'))
         .width(40).height(40)
         .attributeModifier(new GlassIcon())
         .onClick(() => { router.back(); });
@@ -104,7 +104,7 @@ struct BudgetSetPage {
             .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.accent_blue'));
         }
-        .backgroundColor(Color.Transparent)
+        .backgroundColor($r('app.color.surface_secondary'))
         .height(40)
         .padding({ left: 16, right: 16 })
         .attributeModifier(new GlassGhost())
@@ -158,11 +158,11 @@ struct BudgetSetPage {
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.expense_red'))
-          .backgroundColor($r('app.color.page_background'))
+          .backgroundColor($r('app.color.category_bg_expense'))
           .width('100%')
           .height(48)
           .margin({ top: 16 })
-          .attributeModifier(new GlassGhost())
+          .attributeModifier(new GlassDanger())
           .onClick(() => { this.clearBudget(); });
       }
       .width('100%')

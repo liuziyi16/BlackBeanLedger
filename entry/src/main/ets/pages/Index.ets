@@ -1069,7 +1069,6 @@ struct Index {
       .width(46)
       .height(46)
       .backgroundColor($r('app.color.accent_orange'))
-      .shadow({ radius: 12, color: '#80FF7A29', offsetY: 4 })
       .attributeModifier(new GlassPrimary())
       .onClick(() => {
         this.addDialogController.open();
@@ -1234,7 +1233,7 @@ struct Index {
         }
         .type(ButtonType.Circle)
         .width(36).height(36)
-        .backgroundColor(Color.Transparent)
+        .backgroundColor($r('app.color.surface_secondary'))
         .margin({ left: 2, right: 2 })
         .attributeModifier(new GlassIcon())
         .onClick(() => { this.changeStatMonth(-1); });
@@ -1269,7 +1268,7 @@ struct Index {
         }
         .type(ButtonType.Circle)
         .width(36).height(36)
-        .backgroundColor(Color.Transparent)
+        .backgroundColor($r('app.color.surface_secondary'))
         .margin({ left: 2, right: 2 })
         .attributeModifier(new GlassIcon())
         .onClick(() => { this.changeStatMonth(1); });
@@ -1289,7 +1288,7 @@ struct Index {
       }
       .type(ButtonType.Circle)
       .width(36).height(36)
-      .backgroundColor(Color.Transparent)
+      .backgroundColor($r('app.color.surface_secondary'))
       .margin({ left: 2, right: 2 })
       .attributeModifier(new GlassIcon())
       .onClick(() => { this.toggleHideAmount(); });
@@ -1300,7 +1299,7 @@ struct Index {
       }
       .type(ButtonType.Circle)
       .width(36).height(36)
-      .backgroundColor(Color.Transparent)
+      .backgroundColor($r('app.color.surface_secondary'))
       .margin({ left: 2, right: 2 })
       .attributeModifier(new GlassIcon())
       .onClick(() => {
@@ -1316,7 +1315,7 @@ struct Index {
       }
       .type(ButtonType.Circle)
       .width(36).height(36)
-      .backgroundColor(Color.Transparent)
+      .backgroundColor($r('app.color.surface_secondary'))
       .margin({ left: 2, right: 2 })
       .attributeModifier(new GlassIcon())
       .onClick(() => {
@@ -2180,7 +2179,6 @@ struct Index {
           .fontColor(Color.White)
           .height(44)
           .padding({ left: 28, right: 28 })
-          .borderRadius(22)
           .backgroundColor($r('app.color.accent_orange'))
           .attributeModifier(new GlassPrimary())
           .margin({ top: 20 })
@@ -2306,7 +2304,7 @@ struct DatePickDialog {
       Button('回到今天')
         .fontSize(15)
         .fontColor($r('app.color.accent_orange'))
-        .backgroundColor($r('app.color.page_background'))
+        .backgroundColor($r('app.color.surface_secondary'))
         .width('100%')
         .height(48)
         .margin({ bottom: 16 })

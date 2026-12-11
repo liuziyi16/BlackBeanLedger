@@ -219,8 +219,8 @@ struct AdminFormDialog {
         Button('取消')
           .fontSize(15)
           .fontColor($r('app.color.text_medium'))
-          .backgroundColor($r('app.color.page_background'))
-          .width(104)
+          .backgroundColor($r('app.color.surface_secondary'))
+          .layoutWeight(1)
           .height(48)
           .margin({ right: 12 })
           .attributeModifier(new GlassDialogGhost())
@@ -251,7 +251,7 @@ struct AdminFormDialog {
         }
           .fontColor($r('app.color.text_on_dark'))
           .backgroundColor($r('app.color.accent_orange'))
-          .width(104)
+          .layoutWeight(1)
           .height(48)
           .attributeModifier(new GlassDialogPrimary())
           .onClick(() => {
@@ -302,7 +302,7 @@ struct AdminConfirmDialog {
         Button('取消')
           .fontSize(15)
           .fontColor($r('app.color.text_medium'))
-          .backgroundColor($r('app.color.page_background'))
+          .backgroundColor($r('app.color.surface_secondary'))
           .height(48)
           .layoutWeight(1)
           .margin({ right: 10 })
@@ -312,8 +312,8 @@ struct AdminConfirmDialog {
           });
         Button(this.okText)
           .fontSize(15)
-          .fontColor($r('app.color.text_on_dark'))
-          .backgroundColor($r('app.color.expense_red'))
+          .fontColor($r('app.color.expense_red'))
+          .backgroundColor($r('app.color.category_bg_expense'))
           .height(48)
           .layoutWeight(1)
           .attributeModifier(new GlassDialogDanger())
@@ -1092,7 +1092,7 @@ export struct CategoryAdminContent {
         this.refreshIconView();
       }
       .type(ButtonType.Circle)
-      .backgroundColor($r('app.color.page_background'))
+      .backgroundColor($r('app.color.surface_secondary'))
       .width(40)
       .height(40)
       .attributeModifier(new GlassIcon())
@@ -1135,7 +1135,7 @@ export struct CategoryAdminContent {
       Button('重试')
         .fontSize(15)
         .fontColor($r('app.color.accent_orange'))
-        .backgroundColor($r('app.color.category_bg_selected'))
+        .backgroundColor($r('app.color.surface_secondary'))
         .height(48)
         .padding({ left: 20, right: 20 })
         .margin({ top: 16 })
