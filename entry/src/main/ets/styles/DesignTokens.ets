@@ -48,8 +48,8 @@ export const SHADOW_CARD_OFFSET_Y: number = 4;
 export const SHADOW_FLOAT_RADIUS: number = 20;
 export const SHADOW_FLOAT_OFFSET_Y: number = 8;
 
-/** 首页统计卡片高度（vp）—— aurora 光晕需要比原来多一点纵深 */
-export const HERO_CARD_HEIGHT: number = 208;
+/** 首页统计卡片高度（vp）—— v8：月份行抽到卡片下方控制行后收矮 16（208→192）；内容约 152vp + 内边距 26vp ≈ 178vp，仍有约 14vp 余量；有预算时 +40 不变 */
+export const HERO_CARD_HEIGHT: number = 192;
 
 /** 按钮尺寸系统（v3，与 GlassButton.ets 的修饰器一致） */
 export const BTN_PRIMARY_HEIGHT: number = 52;
