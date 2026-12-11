@@ -7,6 +7,7 @@ import { SyncConfig } from '../common/SyncConfig';
 import { SyncService } from '../common/SyncService';
 import { TabSwitcher } from '../components/TabSwitcher';
 import { GlassDanger, GlassDialogDanger, GlassDialogGhost, GlassDialogPrimary, GlassGhost, GlassIcon, GlassPrimary } from '../styles/GlassButton';
+import { CATEGORY_CARD_GAP, CATEGORY_CARD_MARGIN_H, DETAIL_CARD_HEIGHT, DETAIL_CARD_RADIUS, PROJECT_CARD_HEIGHT, RADIUS_CARD, SHADOW_CARD_OFFSET_Y, SHADOW_CARD_RADIUS } from '../styles/DesignTokens';
 
 /** 服务端色值只认 #rrggbb，其它一律退回主题色（NocoDB 里可能配了非法值） */
 function isHexColor(c: string): boolean {
@@ -1232,9 +1233,13 @@ export struct CategoryAdminContent {
             .onClick(() => { this.askDeleteDetail(d); });
         }
         .width('100%')
-        .height(44)
+        .height(DETAIL_CARD_HEIGHT)
         .alignItems(VerticalAlign.Center)
-        .padding({ left: 4, right: 4 });
+        .padding({ left: 12, right: 4 })
+        .backgroundColor($r('app.color.surface_secondary'))
+        .borderRadius(DETAIL_CARD_RADIUS)
+        .border({ width: 1, color: $r('app.color.border_soft') })
+        .margin({ bottom: index === p.details.length - 1 ? 0 : CATEGORY_CARD_GAP });
       }, (d: AdminDetail) => `${p.id}_${d.id}_${this.version}_${d.name}_${d.color}`);
 
       // 添加明细
@@ -1308,6 +1313,7 @@ export struct CategoryAdminContent {
           });
       }
       .width('100%')
+      .height(PROJECT_CARD_HEIGHT)
       .alignItems(VerticalAlign.Center);
 
       if (this.expandedId === p.id) {
@@ -1318,10 +1324,12 @@ export struct CategoryAdminContent {
       }
     }
     .width('100%')
-    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+    .padding({ left: 16, right: 16, top: 0, bottom: this.expandedId === p.id ? 12 : 0 })
     .backgroundColor($r('app.color.card_background'))
-    .borderRadius(14)
-    .margin({ left: 14, right: 14, top: 5, bottom: 5 });
+    .borderRadius(RADIUS_CARD)
+    .border({ width: 1, color: $r('app.color.border_soft') })
+    .shadow({ radius: SHADOW_CARD_RADIUS, color: $r('app.color.shadow_color'), offsetY: SHADOW_CARD_OFFSET_Y })
+    .margin({ left: CATEGORY_CARD_MARGIN_H, right: CATEGORY_CARD_MARGIN_H, top: CATEGORY_CARD_GAP / 2, bottom: CATEGORY_CARD_GAP / 2 });
   }
 
   build() {
