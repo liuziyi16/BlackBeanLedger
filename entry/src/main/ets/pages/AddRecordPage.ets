@@ -53,6 +53,18 @@ export struct AddRecordContent {
   @State frequentCategories: string[] = [];
   /** 防重复提交：保存进行中时再次点保存直接忽略 */
   private isSaving: boolean = false;
+  /**
+   * 保存流程进行中（含预算查询与超支确认框期间）。
+   * isSaving 只覆盖真正落库那段；超支路径下双击保存会弹两个确认框、
+   * 存出两条，所以整个流程都要防重入。复位点：确认框取消/关闭、
+   * performSave 的 finally、页面重新显示时兜底。
+   */
+  private saveFlowActive: boolean = false;
+  /** 按收支类型暂存上次选中的分类/明细，来回切换 Tab 时恢复，不静默丢选择 */
+  private stashExpenseCategory: string = '';
+  private stashExpenseDetail: string = '';
+  private stashIncomeCategory: string = '';
+  private stashIncomeDetail: string = '';
   /** 统计常用分类用的全量记录缓存（aboutToAppear 时查一次） */
   private allRecordsCache: Record[] = [];
   /** 上次使用的类型/分类存在 app_settings（与 Budget/Theme 同一个 store） */
@@ -90,11 +102,18 @@ export struct AddRecordContent {
     }
   }
 
-  /** 按当前类型统计各分类出现次数，取前 5 个 */
+  /** 按当前类型统计各分类出现次数，取前 5 个。
+   *  只展示仍在当前类型清单内的分类：已删/改名的旧分类做成 chip 后，
+   *  点它会让下拉框显示与实际保存不一致，还会把旧分类不断复活。 */
   private computeFrequentCategories(): void {
+    const validNames: string[] =
+      getCategoriesByType(this.currentType).map((c: CategoryItem): string => c.name);
     const counts: Map<string, number> = new Map();
     for (const r of this.allRecordsCache) {
       if (r.type !== this.currentType) {
+        continue;
+      }
+      if (validNames.indexOf(r.category) < 0) {
         continue;
       }
       counts.set(r.category, (counts.get(r.category) ?? 0) + 1);
@@ -208,8 +227,13 @@ export struct AddRecordContent {
       this.selectedCategory !== firstName;
   }
 
-  /** 取消：填过内容先确认「放弃此次记账？」，空白表单直接关闭 */
+  /** 取消：填过内容先确认「放弃此次记账？」，空白表单直接关闭。
+   *  保存流程进行中不允许取消 —— 否则表单关了、pending 的保存照样落库。 */
   private onCancelTap(): void {
+    if (this.saveFlowActive || this.isSaving) {
+      promptAction.showToast({ message: '保存中，请稍候', duration: 1500 });
+      return;
+    }
     if (!this.isFormDirty()) {
       this.onCancel?.();
       return;
@@ -235,6 +259,11 @@ export struct AddRecordContent {
 
   /** 父页面 onPageShow 时触发：重读一次明细选项，避免同步后还用着旧列表 */
   onDetailVersionChange(): void {
+    // 兜底复位：超支确认框若被系统返回划掉且 cancel 回调没触发，
+    // 保存流程标志不能一直锁死保存按钮（真正落库中 isSaving 为 true 时不碰）
+    if (!this.isSaving) {
+      this.saveFlowActive = false;
+    }
     this.reloadDetailOptions();
   }
 
@@ -269,15 +298,25 @@ export struct AddRecordContent {
    * 明细唯一性是「项目 + 明细」组合：选「🛒购物日用」只显示购物下的明细，
    * 别的项目里的同名明细（居家·线上）不会串进来。
    *
-   * 编辑记录时若它已有的明细不在最新选项里（历史数据 / 明细已被删），
-   * 补一个进去，别让用户看不到。
+   * 编辑记录时若它原有的明细不在最新选项里（历史数据 / 明细已被删），
+   * 且用户没改过类型和分类，补一个进去保持可见可改，别让它悄悄消失；
+   * 其余情况（新建时选的明细被同步删掉、换了分类等）已失效的选中值直接清掉，
+   * 保证保存时的失效检查是真的，不会把失效明细存回去。
    */
   private reloadDetailOptions(): void {
     const latest: string[] = CategoryStore.getInstance().getDetailsOf(this.selectedCategory);
     const cur: string = this.selectedDetail;
     const merged: string[] = [];
     if (cur.length > 0 && latest.indexOf(cur) < 0) {
-      merged.push(cur);
+      const isEditOriginal: boolean = this.editRecord !== undefined && this.editRecord !== null &&
+        this.currentType === this.editRecord.type &&
+        this.selectedCategory === this.editRecord.category &&
+        cur === (this.editRecord.detail ?? '');
+      if (isEditOriginal) {
+        merged.push(cur);
+      } else {
+        this.selectedDetail = '';
+      }
     }
     for (const one of latest) {
       merged.push(one);
@@ -344,6 +383,14 @@ export struct AddRecordContent {
     this.note = rec.note;
     this.selectedDate = this.parseRecordDate(rec.date);
     this.displayDate = DateUtil.formatDateTimeShort(this.selectedDate);
+    // 暂存原记录的选择：切到另一类型再切回来时恢复原分类/明细，不静默改掉
+    if (rec.type === 'expense') {
+      this.stashExpenseCategory = this.selectedCategory;
+      this.stashExpenseDetail = this.selectedDetail;
+    } else {
+      this.stashIncomeCategory = this.selectedCategory;
+      this.stashIncomeDetail = this.selectedDetail;
+    }
   }
 
   private resetForm(): void {
@@ -359,15 +406,30 @@ export struct AddRecordContent {
   }
 
   private switchTab(type: 'expense' | 'income'): void {
-    const prevCategory: string = this.selectedCategory;
+    // 点已经选中的 Tab 无副作用（以前会悄悄清掉已选明细）
+    if (type === this.currentType) {
+      return;
+    }
+    // 先暂存当前类型的选择，再恢复目标类型上次的选择；
+    // 来回切换（误触后切回）不会把分类/明细静默重置
+    if (this.currentType === 'expense') {
+      this.stashExpenseCategory = this.selectedCategory;
+      this.stashExpenseDetail = this.selectedDetail;
+    } else {
+      this.stashIncomeCategory = this.selectedCategory;
+      this.stashIncomeDetail = this.selectedDetail;
+    }
     this.currentType = type;
-    // 编辑模式：原分类属于新类型就保留，否则回到新类型第一个（不静默清空成无效值）
     const names: string[] = getCategoriesByType(type).map((c: CategoryItem): string => c.name);
-    this.selectedCategory = names.indexOf(prevCategory) >= 0 ? prevCategory : '';
+    const stashCategory: string = type === 'expense' ? this.stashExpenseCategory : this.stashIncomeCategory;
+    const stashDetail: string = type === 'expense' ? this.stashExpenseDetail : this.stashIncomeDetail;
+    // 暂存分类仍属于该类型（或就是编辑记录的原分类）才恢复，否则回到第一个
+    const isEditOriginal: boolean = this.editRecord !== undefined && this.editRecord !== null &&
+      this.editRecord.type === type && stashCategory === this.editRecord.category;
+    this.selectedCategory = (names.indexOf(stashCategory) >= 0 || isEditOriginal) ? stashCategory : '';
+    this.selectedDetail = this.selectedCategory.length > 0 ? stashDetail : '';
     this.rebuildCategoryNames();
-    // 明细跟着类型走：支出页选的「装修」不能带到收入记录上
-    this.selectedDetail = '';
-    // 项目也换了（支出/收入两套），明细选项必须按新项目重取
+    // 明细选项按恢复后的项目重取；暂存明细不属于该项目时在 reload 里会被清掉
     this.reloadDetailOptions();
     this.computeFrequentCategories();
   }
@@ -419,8 +481,9 @@ export struct AddRecordContent {
   }
 
   private async saveRecord(): Promise<void> {
-    // 防重复提交
-    if (this.isSaving) {
+    // 防重复提交：整个保存流程（含预算查询与超支确认框）只允许一轮在跑，
+    // 否则超支路径双击会弹两个确认框、存出两条
+    if (this.isSaving || this.saveFlowActive) {
       return;
     }
     // 严格金额校验：非法格式直接提示，不静默截断
@@ -434,6 +497,7 @@ export struct AddRecordContent {
       promptAction.showToast({ message: '请选择分类', duration: 2000 });
       return;
     }
+    this.saveFlowActive = true;
 
     // 超支检查：针对支出，按所选日期的年月算（不只是当前月）；编辑也检查，
     // 编辑时预计总额 = 该月支出 - 旧金额 + 新金额（旧记录在同月时才减）
@@ -455,6 +519,10 @@ export struct AddRecordContent {
             this.getUIContext().showAlertDialog({
               title: '超支提醒',
               message: `本月已支出 ¥${monthStats.totalExpense.toFixed(2)}，本次 ¥${amount.toFixed(2)}，合计将超出预算 ¥${budget}。\n确定继续记录吗？`,
+              // 确认框被点空白/系统返回划掉时也要复位保存流程标志，不能锁死保存按钮
+              cancel: () => {
+                this.saveFlowActive = false;
+              },
               primaryButton: {
                 value: '继续',
                 fontColor: $r('app.color.expense_red'),
@@ -466,6 +534,7 @@ export struct AddRecordContent {
               secondaryButton: {
                 value: '取消',
                 action: () => {
+                  this.saveFlowActive = false;
                 }
               }
             });
@@ -482,10 +551,11 @@ export struct AddRecordContent {
   }
 
   /** 实际执行保存（已通过校验与超支确认）。
-   * 防重复提交的 isSaving 在这里设/复位（不在 saveRecord 里提前设）：
-   * 超支确认框弹出期间 flag 仍是 false，即使用户用系统返回划掉确认框也不会把保存锁死。 */
+   * 防重入由 saveRecord 的 saveFlowActive 覆盖全流程（含超支确认框，
+   * 取消/划掉确认框都会复位）；isSaving 再挡一层真正的落库段。 */
   private async performSave(amount: number): Promise<void> {
     if (this.isSaving) {
+      this.saveFlowActive = false;
       return;
     }
     this.isSaving = true;
@@ -498,9 +568,12 @@ export struct AddRecordContent {
       newRec.category = this.selectedCategory;
       let detailValue: string = this.selectedDetail;
       if (!this.isDetailVisible()) {
-        // 明细区块没显示（收入页 / 没拉到选项）时，不能把记录里已有的明细清掉
+        // 明细区块没显示时分两种情况：
+        // ① 用户改过类型/分类（切到收入、换到无明细项目）——被清掉的明细不能复活，按空存；
+        // ② 类型/分类都没动，只是没拉到选项——保留记录原有明细，别悄悄清掉。
         detailValue = '';
-        if (this.editRecord) {
+        if (this.editRecord && this.currentType === this.editRecord.type &&
+          this.selectedCategory === this.editRecord.category) {
           const old: string = this.editRecord.detail;
           if (old !== undefined && old !== null) {
             detailValue = old;
@@ -534,10 +607,17 @@ export struct AddRecordContent {
         promptAction.showToast({ message: '保存成功', duration: 1500 });
       }
     } catch (err) {
-      promptAction.showToast({ message: '保存失败', duration: 2000 });
+      const e = err as Error;
+      if (e.message === '记录已不存在') {
+        // 编辑期间记录已被删（同步拉取 / 另一入口）：如实告知，留在表单页，不报假成功
+        promptAction.showToast({ message: '这条记录已不存在，修改未保存', duration: 2500 });
+      } else {
+        promptAction.showToast({ message: '保存失败', duration: 2000 });
+      }
       console.error(`保存记录失败: ${JSON.stringify(err)}`);
     } finally {
       this.isSaving = false;
+      this.saveFlowActive = false;
     }
   }
 
@@ -836,11 +916,10 @@ struct AddRecordPage {
         bottomInset: 40,
         onCancel: () => { router.back(); },
         onSaved: () => {
-          if (this.isEdit) {
-            router.replaceUrl({ url: 'pages/Index' });
-          } else {
-            router.back();
-          }
+          // 编辑保存后退回详情页（详情页 onPageShow 会按 id 重读最新值）。
+          // 以前 replaceUrl 到 Index 只替换栈顶，返回时还会撞上编辑前的过期详情页，
+          // 再从那里编辑会以旧快照覆盖新修改；还会叠出第二个 Index。
+          router.back();
         }
       })
     }

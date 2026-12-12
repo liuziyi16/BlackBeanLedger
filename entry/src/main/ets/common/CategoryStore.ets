@@ -490,6 +490,129 @@ export class CategoryStore {
     return v !== undefined ? v.slice() : [];
   }
 
+  /**
+   * 项目改名后，把本地缓存里的旧名全部换成新名并落盘：
+   * 手动排序表（只存名字，不迁移的话改名项目会掉到列表末尾）、
+   * 支出/收入/全量清单、detail_map 与明细顺序的键、分类颜色键。
+   * 服务端刷新（apply）随后会覆盖清单部分；这里保证刷新失败时本地也不残留旧名。
+   */
+  async renameProjectCache(oldName: string, newName: string): Promise<void> {
+    if (oldName.length === 0 || newName.length === 0 || oldName === newName) {
+      return;
+    }
+    const swap = (arr: string[]): string[] => {
+      const out: string[] = [];
+      for (const n of arr) {
+        const v: string = n === oldName ? newName : n;
+        if (out.indexOf(v) < 0) {
+          out.push(v);
+        }
+      }
+      return out;
+    };
+    this.orderProject = swap(this.orderProject);
+    this.expense = swap(this.expense);
+    this.income = swap(this.income);
+    this.full = swap(this.full);
+    const dm: Map<string, string[]> = new Map<string, string[]>();
+    this.detailMap.forEach((v: string[], k: string) => {
+      dm.set(k === oldName ? newName : k, v);
+    });
+    this.detailMap = dm;
+    const om: Map<string, string[]> = new Map<string, string[]>();
+    this.orderDetail.forEach((v: string[], k: string) => {
+      om.set(k === oldName ? newName : k, v);
+    });
+    this.orderDetail = om;
+    const catColor: string | undefined = this.colorCat.get(oldName);
+    if (catColor !== undefined) {
+      this.colorCat.delete(oldName);
+      if (!this.colorCat.has(newName)) {
+        this.colorCat.set(newName, catColor);
+      }
+    }
+    await this.persistAll();
+  }
+
+  /**
+   * 明细改名 / 换项目后，迁移本地缓存：
+   * detail_map 里从旧项目移到新项目（改名则换名）、明细顺序表同样迁移、
+   * 全局明细清单与明细颜色键换名。刷新失败时本地也不残留旧组合。
+   */
+  async renameDetailCache(oldProject: string, oldDetail: string,
+    newProject: string, newDetail: string): Promise<void> {
+    if (oldDetail.length === 0 || newDetail.length === 0) {
+      return;
+    }
+    if (oldProject === newProject && oldDetail === newDetail) {
+      return;
+    }
+    const moveInMap = (m: Map<string, string[]>): void => {
+      const oldList: string[] | undefined = m.get(oldProject);
+      if (oldList !== undefined) {
+        const rest: string[] = [];
+        for (const n of oldList) {
+          if (n !== oldDetail) {
+            rest.push(n);
+          }
+        }
+        if (rest.length > 0) {
+          m.set(oldProject, rest);
+        } else {
+          m.delete(oldProject);
+        }
+      }
+      const newList: string[] | undefined = m.get(newProject);
+      const merged: string[] = newList !== undefined ? newList.slice() : [];
+      if (merged.indexOf(newDetail) < 0) {
+        merged.push(newDetail);
+      }
+      m.set(newProject, merged);
+    };
+    moveInMap(this.detailMap);
+    moveInMap(this.orderDetail);
+    if (oldDetail !== newDetail) {
+      const det: string[] = [];
+      for (const n of this.detail) {
+        const v: string = n === oldDetail ? newDetail : n;
+        if (det.indexOf(v) < 0) {
+          det.push(v);
+        }
+      }
+      this.detail = det;
+      const c: string | undefined = this.colorDetail.get(oldDetail);
+      if (c !== undefined) {
+        this.colorDetail.delete(oldDetail);
+        if (!this.colorDetail.has(newDetail)) {
+          this.colorDetail.set(newDetail, c);
+        }
+      }
+    }
+    await this.persistAll();
+  }
+
+  /** 把全部缓存写回 preferences（apply 与改名迁移共用，写失败不抛） */
+  private async persistAll(): Promise<void> {
+    if (!this.prefs) {
+      return;
+    }
+    try {
+      await this.prefs.put(KEY_EXPENSE, JSON.stringify(this.expense));
+      await this.prefs.put(KEY_INCOME, JSON.stringify(this.income));
+      await this.prefs.put(KEY_DETAIL, JSON.stringify(this.detail));
+      await this.prefs.put(KEY_FULL, JSON.stringify(this.full));
+      await this.prefs.put(KEY_COLOR_DETAIL, this.serializeColors(this.colorDetail));
+      await this.prefs.put(KEY_COLOR_CAT, this.serializeColors(this.colorCat));
+      await this.prefs.put(KEY_COLOR_FLAG, this.serializeColors(this.colorFlag));
+      await this.prefs.put(KEY_DETAIL_MAP, this.serializeDetailMap(this.detailMap));
+      await this.prefs.put(KEY_ORDER_PROJECT, JSON.stringify(this.orderProject));
+      await this.prefs.put(KEY_ORDER_DETAIL, this.serializeDetailMap(this.orderDetail));
+      await this.prefs.flush();
+    } catch (err) {
+      // 缓存写失败不影响本次使用
+    }
+  }
+
   getExpense(): string[] {
     return this.sortByOrder(this.expense, this.orderProject);
   }

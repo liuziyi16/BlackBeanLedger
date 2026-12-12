@@ -18,11 +18,30 @@ class DetailParams {
 struct RecordDetailPage {
   @State record: Record | null = null;
   private db: RecordDatabase = RecordDatabase.getInstance();
+  /** 本页展示的记录 id，onPageShow 时按它重读 */
+  private recordId: number = 0;
+  /** 正在加载/删除/跳转编辑，防双击叠页与重复删除 */
+  private busy: boolean = false;
 
   aboutToAppear(): void {
     const params = router.getParams() as DetailParams;
     if (params && params.id) {
+      this.recordId = params.id;
       this.loadRecord(params.id);
+    } else {
+      promptAction.showToast({ message: '记录不存在', duration: 2000 });
+      router.back();
+    }
+  }
+
+  /**
+   * 每次回到本页都按 id 重读：从编辑页保存返回时显示最新值，
+   * 不留过期快照（以前只在 aboutToAppear 加载一次，
+   * 再点编辑会以旧数据整表覆盖刚保存的修改）。
+   */
+  onPageShow(): void {
+    if (this.recordId > 0 && this.record !== null) {
+      this.loadRecord(this.recordId);
     }
   }
 
@@ -42,10 +61,15 @@ struct RecordDetailPage {
   }
 
   private onEdit(): void {
-    if (this.record) {
+    if (this.record && !this.busy) {
+      this.busy = true;
       router.pushUrl({
         url: 'pages/AddRecordPage',
         params: { record: this.record }
+      }).then(() => {
+        this.busy = false;
+      }).catch(() => {
+        this.busy = false;
       });
     }
   }
@@ -71,15 +95,24 @@ struct RecordDetailPage {
   }
 
   private async deleteRecord(): Promise<void> {
-    if (!this.record) {
+    if (!this.record || this.busy) {
       return;
     }
+    this.busy = true;
     try {
       await this.db.deleteRecord(this.record.id);
       promptAction.showToast({ message: '删除成功', duration: 2000 });
       router.back();
     } catch (err) {
-      promptAction.showToast({ message: '删除失败', duration: 2000 });
+      const e = err as Error;
+      if (e.message === '记录已不存在') {
+        promptAction.showToast({ message: '这条记录已不存在', duration: 2000 });
+        router.back();
+      } else {
+        promptAction.showToast({ message: '删除失败', duration: 2000 });
+      }
+    } finally {
+      this.busy = false;
     }
   }
 

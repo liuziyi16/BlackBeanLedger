@@ -23,12 +23,29 @@ const EXPENSE_NAMES: string[] = [
   '🏠居家固定', '🏥医疗健康', '🐈猫猫狗狗', '🎁人情社交'
 ];
 
-/** 从全名提取 emoji 图标：用 codePointAt 取完整码点，substring(0,2) 会截断 ZWJ/代理对 emoji */
+/**
+ * 首码点是不是 emoji / 符号（能当分类图标剥离）。
+ * 汉字、字母、数字开头的名字（如旧数据「餐饮」、新建的「餐饮外卖」）
+ * 不是 emoji，不能把首字当图标截掉，否则列表里只剩「饮外卖」。
+ */
+function isEmojiHead(cp: number): boolean {
+  return cp >= 0x1F000 || // 🍭🛒🚗 等绝大多数 emoji
+    (cp >= 0x2600 && cp <= 0x27BF) || // ☀★✈❤ 等杂项符号 / 装饰符
+    (cp >= 0x2B00 && cp <= 0x2BFF) || // ⭐⬛ 等
+    (cp >= 0x2300 && cp <= 0x23FF) || // ⌚⏰ 等杂项技术符号
+    (cp >= 0x2190 && cp <= 0x21FF); // ←↑→↓ 箭头
+}
+
+/** 从全名提取 emoji 图标：用 codePointAt 取完整码点，substring(0,2) 会截断代理对 emoji；
+ *  无 emoji 前缀的名字返回默认图标 📋，整名作标签 */
 function iconOf(full: string): string {
   if (full.length === 0) {
     return '📋';
   }
   const cp: number = full.codePointAt(0) as number;
+  if (!isEmojiHead(cp)) {
+    return '📋';
+  }
   return String.fromCodePoint(cp);
 }
 
@@ -36,7 +53,9 @@ function toItems(names: string[]): CategoryItem[] {
   const out: CategoryItem[] = [];
   for (const n of names) {
     const icon: string = iconOf(n);
-    out.push({ name: n, label: n.substring(icon.length), icon: icon });
+    // 无 emoji 前缀时 icon 是默认 📋，标签保留全名，不能按 icon 长度截
+    const label: string = icon === '📋' && n.indexOf('📋') !== 0 ? n : n.substring(icon.length);
+    out.push({ name: n, label: label, icon: icon });
   }
   return out;
 }
@@ -88,6 +107,10 @@ export function categoryLabel(full: string): string {
     return '未分类';
   }
   const cp: number = full.codePointAt(0) as number;
+  // 无 emoji 前缀（旧数据「餐饮」/ 新建「餐饮外卖」）：整名就是标签，不截首字
+  if (!isEmojiHead(cp)) {
+    return full;
+  }
   const head: string = String.fromCodePoint(cp);
   if (full.length > head.length) {
     return full.substring(head.length);

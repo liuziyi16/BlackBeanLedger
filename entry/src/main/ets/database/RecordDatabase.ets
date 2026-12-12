@@ -193,9 +193,17 @@ export class RecordDatabase {
       new relationalStore.RdbPredicates(TABLE_NAME);
     predicates.equalTo('id', id);
     try {
-      await this.rdbStore.update(valueBucket, predicates);
+      const rows: number = await this.rdbStore.update(valueBucket, predicates);
+      if (rows <= 0) {
+        // 记录已被删除（同步拉取 / 另一入口）：不能报假成功，修改没有落到任何记录上
+        throw new Error('记录已不存在');
+      }
       console.info(`RecordDatabase: 更新记录成功, id=${id}`);
     } catch (err) {
+      const e = err as Error;
+      if (e.message === '记录已不存在') {
+        throw new Error('记录已不存在');
+      }
       console.error(`RecordDatabase: 更新记录失败, ${JSON.stringify(err)}`);
       throw new Error('更新记录失败');
     }
@@ -258,11 +266,118 @@ export class RecordDatabase {
       new relationalStore.RdbPredicates(TABLE_NAME);
     predicates.equalTo('id', id);
     try {
-      await this.rdbStore.delete(predicates);
+      const rows: number = await this.rdbStore.delete(predicates);
+      if (rows <= 0) {
+        // 记录已经不在了：如实告知，而不是报「删除成功」
+        throw new Error('记录已不存在');
+      }
       console.info(`RecordDatabase: 删除记录成功, id=${id}`);
     } catch (err) {
+      const e = err as Error;
+      if (e.message === '记录已不存在') {
+        throw new Error('记录已不存在');
+      }
       console.error(`RecordDatabase: 删除记录失败, ${JSON.stringify(err)}`);
       throw new Error('删除记录失败');
+    }
+  }
+
+  // ---------- 分类维护跟随更新 ----------
+  // 记录以名字字符串存分类/明细。分类页改名/换项目/改收支后，
+  // 本地历史记录必须跟随改名并标 dirty，否则新旧两堆、筛选筛不到，
+  // 且编辑旧记录同步时旧名还会被推回服务端「复活」。
+
+  /** 项目改名：本地记录的 category 跟随，并标脏待推送。返回受影响条数 */
+  async renameCategoryInRecords(oldName: string, newName: string): Promise<number> {
+    if (!this.rdbStore || oldName.length === 0 || newName.length === 0 || oldName === newName) {
+      return 0;
+    }
+    const bucket: relationalStore.ValuesBucket = { 'category': newName, 'dirty': 1 };
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(TABLE_NAME);
+    predicates.equalTo('category', oldName);
+    const rows: number = await this.rdbStore.update(bucket, predicates);
+    console.info(`RecordDatabase: 项目改名跟随 ${oldName} -> ${newName}, ${rows} 条`);
+    return rows;
+  }
+
+  /** 项目改收支：该项目下 type 不一致的记录跟随，并标脏。返回受影响条数 */
+  async changeCategoryTypeInRecords(category: string, newType: 'income' | 'expense'): Promise<number> {
+    if (!this.rdbStore || category.length === 0) {
+      return 0;
+    }
+    const bucket: relationalStore.ValuesBucket = { 'type': newType, 'dirty': 1 };
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(TABLE_NAME);
+    predicates.equalTo('category', category);
+    predicates.notEqualTo('type', newType);
+    const rows: number = await this.rdbStore.update(bucket, predicates);
+    console.info(`RecordDatabase: 项目改收支跟随 ${category} -> ${newType}, ${rows} 条`);
+    return rows;
+  }
+
+  /**
+   * 明细改名 / 换项目：匹配「旧项目 + 旧明细」的记录跟随到新组合，并标脏。
+   * 同名明细挂在别的项目下不受影响（明细唯一性是项目+明细组合）。
+   * 返回受影响条数。
+   */
+  async renameDetailInRecords(oldProject: string, oldDetail: string,
+    newProject: string, newDetail: string): Promise<number> {
+    if (!this.rdbStore || oldProject.length === 0 || oldDetail.length === 0 ||
+      newProject.length === 0 || newDetail.length === 0) {
+      return 0;
+    }
+    if (oldProject === newProject && oldDetail === newDetail) {
+      return 0;
+    }
+    const bucket: relationalStore.ValuesBucket = {
+      'category': newProject,
+      'detail': newDetail,
+      'dirty': 1
+    };
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(TABLE_NAME);
+    predicates.equalTo('category', oldProject);
+    predicates.equalTo('detail', oldDetail);
+    const rows: number = await this.rdbStore.update(bucket, predicates);
+    console.info(`RecordDatabase: 明细跟随 ${oldProject}/${oldDetail} -> ${newProject}/${newDetail}, ${rows} 条`);
+    return rows;
+  }
+
+  /** 使用某项目名的本地记录条数（删除项目前提示影响范围） */
+  async countRecordsByCategory(category: string): Promise<number> {
+    if (!this.rdbStore || category.length === 0) {
+      return 0;
+    }
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(TABLE_NAME);
+    predicates.equalTo('category', category);
+    const set: relationalStore.ResultSet =
+      await this.rdbStore.query(predicates, ['id']);
+    try {
+      const n: number = set.rowCount;
+      return n > 0 ? n : 0;
+    } finally {
+      set.close();
+    }
+  }
+
+  /** 使用某「项目 + 明细」组合的本地记录条数（删除明细前提示影响范围） */
+  async countRecordsByCategoryDetail(category: string, detail: string): Promise<number> {
+    if (!this.rdbStore || category.length === 0 || detail.length === 0) {
+      return 0;
+    }
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(TABLE_NAME);
+    predicates.equalTo('category', category);
+    predicates.equalTo('detail', detail);
+    const set: relationalStore.ResultSet =
+      await this.rdbStore.query(predicates, ['id']);
+    try {
+      const n: number = set.rowCount;
+      return n > 0 ? n : 0;
+    } finally {
+      set.close();
     }
   }
 
