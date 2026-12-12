@@ -643,6 +643,25 @@ struct Index {
     return groups;
   }
 
+  /**
+   * LazyForEach 分组 key：日期 + 组内记录内容签名。
+   *
+   * 框架按 key 判断子组件是否刷新：key 不变就不重建（官方文档明确说明）。
+   * 旧写法 key 只用 datePart，于是同一天在两次筛选里都出现时，分组组件被
+   * 直接复用、builder 不再执行，列表里留着上一次筛选的记录——典型复现：
+   * 统计下钻美食 → 回统计再下钻购物日用，筛选框/提示条/小计都已是购物日用，
+   * 但两个项目同日都有记录的那些天，列表里仍显示美食的记录（v14 修复）。
+   * 把组内每条记录的显示字段编进 key：内容变了 key 必变、强制重建；
+   * 内容没变（如轮询无变化、日期高亮）key 不变，仍走复用不重建。
+   */
+  private groupKey(group: RecordGroup): string {
+    const parts: string[] = [];
+    for (const r of group.records) {
+      parts.push(JSON.stringify([r.id, r.amount, r.type, r.category, r.detail, r.note, r.date]));
+    }
+    return group.datePart + '#' + parts.join(';');
+  }
+
   /** 显示同步状态栏；autoHideMs>0 时到期自动隐藏（成功/失败用，拉取中常驻直到被覆盖） */
   private showSyncBanner(kind: number, text: string, autoHideMs: number): void {
     if (this.syncBannerTimer >= 0) {
@@ -812,8 +831,9 @@ struct Index {
                     this.buildEmptyState();
                   }
                 }
-                // 分组 key 只用 datePart（稳定）：selectedDate / dataVersion 变化不再重建整组，
-                // 分组头高亮由 buildGroupHeader 内部读 @State selectedDate 驱动
+                // 分组 key = 日期 + 组内内容签名（见 groupKey）：内容变了才重建整组，
+                // 避免重复下钻/改筛选时同日分组被复用、列表残留上一次的记录（v14）；
+                // 分组头高亮由 buildGroupHeader 内部读 @State selectedDate 驱动，不靠 key
                 // v5：每条记录一张独立浮卡 —— 分组本身是透明容器（只有日期小标题），
                 // 卡片样式在 ListItem 上；组内首尾卡片多留一半间距，卡间 6vp。
                 LazyForEach(this.dataSource, (group: RecordGroup, groupIndex: number) => {
@@ -856,7 +876,7 @@ struct Index {
                   }
                   // 分组容器透明：不再是白色大卡，卡片之间露出页面底色，区分靠单张卡
                   .backgroundColor(Color.Transparent)
-                }, (group: RecordGroup, groupIndex: number) => group.datePart)
+                }, (group: RecordGroup, groupIndex: number) => this.groupKey(group))
               }
               .width('100%')
               .layoutWeight(1)
