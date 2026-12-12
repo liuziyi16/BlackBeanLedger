@@ -67,9 +67,6 @@ export struct TabSwitcher {
       .alignItems(HorizontalAlign.Center)
       .borderRadius(20)
       .backgroundColor(this.currentType === 'expense' ? this.selectedBg('expense') : Color.Transparent)
-      .shadow(this.currentType === 'expense' ?
-        { radius: 10, color: $r('app.color.shadow_color'), offsetY: 3 } :
-        { radius: 0, color: Color.Transparent, offsetY: 0 })
       .animation({ duration: 220, curve: Curve.EaseOut })
       .onClick(() => this.onChange?.('expense'));
 
@@ -86,9 +83,6 @@ export struct TabSwitcher {
       .alignItems(HorizontalAlign.Center)
       .borderRadius(20)
       .backgroundColor(this.currentType === 'income' ? this.selectedBg('income') : Color.Transparent)
-      .shadow(this.currentType === 'income' ?
-        { radius: 10, color: $r('app.color.shadow_color'), offsetY: 3 } :
-        { radius: 0, color: Color.Transparent, offsetY: 0 })
       .animation({ duration: 220, curve: Curve.EaseOut })
       .onClick(() => this.onChange?.('income'));
     }

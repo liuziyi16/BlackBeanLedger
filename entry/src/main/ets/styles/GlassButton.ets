@@ -9,7 +9,7 @@ import {
 } from './DesignTokens';
 
 /**
- * 统一按钮样式 v10 —— 基于 AttributeModifier（唯一支持跨文件导出的方案）。
+ * 统一按钮样式 v16（v10 体系简化） —— 基于 AttributeModifier（唯一支持跨文件导出的方案）。
  *
  * 用法：
  *   1. import { GlassPrimary, GlassGhost, GlassIcon, GlassDanger, GlassKey,
@@ -58,13 +58,11 @@ export class GlassPrimary implements AttributeModifier<ButtonAttribute> {
   }
 }
 
-/** 次要操作：取消 / 返回 / 探活 / 重试 / 回到今天 —— 48vp 半圆角，淡底 + 细边 + 极轻阴影 */
+/** 次要操作：取消 / 返回 / 探活 / 重试 / 回到今天 —— 48vp 半圆角，仅淡底（v16 去细边与阴影） */
 export class GlassGhost implements AttributeModifier<ButtonAttribute> {
   applyNormalAttribute(instance: ButtonAttribute): void {
-    instance.borderColor($r('app.color.border_soft'))
-      .borderWidth(1)
+    instance
       .borderRadius(26)
-      .shadow({ radius: BTN_SHADOW_SOFT_RADIUS, color: $r('app.color.shadow_color'), offsetY: 1 })
       .scale({ x: 1, y: 1 })
       .opacity(1);
   }
@@ -73,13 +71,11 @@ export class GlassGhost implements AttributeModifier<ButtonAttribute> {
   }
 }
 
-/** 圆形图标按钮：返回 / 搜索 / 折叠 / 翻月 / 隐藏金额 / 刷新 —— 40vp 圆，淡底 + 细边 */
+/** 圆形图标按钮：返回 / 搜索 / 折叠 / 翻月 / 隐藏金额 / 刷新 —— 40vp 圆，默认透明底只留字形（v16），激活态由调用方给淡底 */
 export class GlassIcon implements AttributeModifier<ButtonAttribute> {
   applyNormalAttribute(instance: ButtonAttribute): void {
-    instance.borderColor($r('app.color.border_soft'))
-      .borderWidth(1)
+    instance
       .borderRadius(20)
-      .shadow({ radius: BTN_SHADOW_SOFT_RADIUS, color: $r('app.color.shadow_color'), offsetY: 1 })
       .scale({ x: 1, y: 1 })
       .opacity(1);
   }
@@ -88,13 +84,11 @@ export class GlassIcon implements AttributeModifier<ButtonAttribute> {
   }
 }
 
-/** 危险操作：删除 / 确认删除 —— 52vp 半圆角，淡红底（调用方设）+ 细边，不再是实色红块 */
+/** 危险操作：删除 / 确认删除 —— 52vp 半圆角，仅淡红底（调用方设，v16 去细边与阴影） */
 export class GlassDanger implements AttributeModifier<ButtonAttribute> {
   applyNormalAttribute(instance: ButtonAttribute): void {
-    instance.borderColor($r('app.color.border_soft'))
-      .borderWidth(1)
+    instance
       .borderRadius(26)
-      .shadow({ radius: 10, color: $r('app.color.shadow_color'), offsetY: 3 })
       .scale({ x: 1, y: 1 })
       .opacity(1);
   }
@@ -103,12 +97,10 @@ export class GlassDanger implements AttributeModifier<ButtonAttribute> {
   }
 }
 
-/** 键盘按键：只加细边 + 柔影 + 按压回弹，保留原底色（圆角 16 由调用方设） */
+/** 键盘按键：只保留按压回弹与原底色（v16 去细边与阴影，圆角 16 由调用方设） */
 export class GlassKey implements AttributeModifier<ButtonAttribute> {
   applyNormalAttribute(instance: ButtonAttribute): void {
-    instance.borderColor($r('app.color.border_soft'))
-      .borderWidth(1)
-      .shadow({ radius: BTN_SHADOW_KEY_RADIUS, color: $r('app.color.shadow_color'), offsetY: 1 })
+    instance
       .scale({ x: 1, y: 1 })
       .opacity(1);
   }
@@ -130,13 +122,11 @@ export class GlassDialogPrimary implements AttributeModifier<ButtonAttribute> {
   }
 }
 
-/** 弹窗次按钮：48vp 高 / 圆角 24，淡底 + 细边 */
+/** 弹窗次按钮：48vp 高 / 圆角 24，仅淡底（v16 去细边与阴影） */
 export class GlassDialogGhost implements AttributeModifier<ButtonAttribute> {
   applyNormalAttribute(instance: ButtonAttribute): void {
-    instance.borderColor($r('app.color.border_soft'))
-      .borderWidth(1)
+    instance
       .borderRadius(24)
-      .shadow({ radius: BTN_SHADOW_SOFT_RADIUS, color: $r('app.color.shadow_color'), offsetY: 1 })
       .scale({ x: 1, y: 1 })
       .opacity(1);
   }
@@ -145,13 +135,11 @@ export class GlassDialogGhost implements AttributeModifier<ButtonAttribute> {
   }
 }
 
-/** 弹窗危险按钮：48vp 高 / 圆角 24，淡红底（调用方设）+ 细边 */
+/** 弹窗危险按钮：48vp 高 / 圆角 24，仅淡红底（调用方设，v16 去细边与阴影） */
 export class GlassDialogDanger implements AttributeModifier<ButtonAttribute> {
   applyNormalAttribute(instance: ButtonAttribute): void {
-    instance.borderColor($r('app.color.border_soft'))
-      .borderWidth(1)
+    instance
       .borderRadius(24)
-      .shadow({ radius: 10, color: $r('app.color.shadow_color'), offsetY: 3 })
       .scale({ x: 1, y: 1 })
       .opacity(1);
   }

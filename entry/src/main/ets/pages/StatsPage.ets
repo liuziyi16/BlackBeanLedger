@@ -883,9 +883,6 @@ export struct StatsContent {
                 $r('app.color.accent_orange') : $r('app.color.surface_secondary'))
               .borderRadius(20)
               .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-              .shadow(this.dimension === item.key ?
-                { radius: 10, color: '#33FF7A29', offsetY: 3 } :
-                { radius: 0, color: Color.Transparent, offsetY: 0 })
               .margin({ right: 8 })
               .onClick(() => { this.switchDimension(item.key); });
           });
@@ -1361,7 +1358,8 @@ export struct StatsContent {
 
       Column() {
         Row() {
-          Text(stat.name)
+          // v16: 左侧已有独立图标，名称用去 emoji 短名，避免图标出现两次
+          Text(categoryLabel(stat.name))
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.text_primary'));
@@ -1442,7 +1440,7 @@ struct StatsPage {
           Text('←').fontSize(22).fontColor($r('app.color.text_primary'));
         }
         .type(ButtonType.Circle)
-        .backgroundColor($r('app.color.surface_secondary'))
+        .backgroundColor(Color.Transparent) // v16: 图标按钮去圆底
         .width(40).height(40)
         .attributeModifier(new GlassIcon())
         .onClick(() => { router.back(); });

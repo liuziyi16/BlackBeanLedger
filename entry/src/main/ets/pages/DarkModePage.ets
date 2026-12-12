@@ -87,7 +87,7 @@ struct DarkModePage {
           Text('←').fontSize(22).fontColor($r('app.color.text_primary'));
         }
         .type(ButtonType.Circle)
-        .backgroundColor($r('app.color.surface_secondary'))
+        .backgroundColor(Color.Transparent) // v16: 图标按钮去圆底
         .width(40).height(40)
         .attributeModifier(new GlassIcon())
         .onClick(() => { router.back(); });
