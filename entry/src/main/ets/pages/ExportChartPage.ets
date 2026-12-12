@@ -32,20 +32,53 @@ struct ExportChartPage {
   @State chartItems: ChartItem[] = [];
   @State totalExpense: string = '0.00';
   @State isLoading: boolean = true;
+  /** Canvas onReady 已触发（v15 起真正被读：未就绪/未绘制时禁用保存，area4 L6/area5 M15） */
   @State canvasReady: boolean = false;
+  /** 当前数据已实际绘制到 Canvas（数据重载后复位，绘制完成才置 true） */
+  @State chartDrawn: boolean = false;
+  @State saving: boolean = false;
+  private loadSeq: number = 0;
+  private shownOnce: boolean = false;
+  private leftPage: boolean = false;
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private ringContext: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
   private saveTargetId: string = 'export_chart_area';
 
   aboutToAppear(): void {
+    this.leftPage = false;
     this.loadChartData();
   }
 
+  /** 返回本页时重读数据（area3 L2 孤儿页）；首次 show 与 aboutToAppear 重叠则跳过 */
+  onPageShow(): void {
+    this.leftPage = false;
+    if (!this.shownOnce) {
+      this.shownOnce = true;
+      return;
+    }
+    this.loadChartData();
+  }
+
+  onPageHide(): void {
+    this.leftPage = true;
+  }
+
+  aboutToDisappear(): void {
+    this.leftPage = true;
+  }
+
   async loadChartData(): Promise<void> {
+    const seq: number = ++this.loadSeq;
     this.isLoading = true;
+    this.chartDrawn = false;
+    // loading 分支会销毁 Canvas 节点，就绪态随之失效，等新节点 onReady
+    this.canvasReady = false;
     try {
       const db: RecordDatabase = RecordDatabase.getInstance();
       const records: Record[] = await db.getAllRecords();
+      if (seq !== this.loadSeq) {
+        return;
+      }
       const categoryMap: Map<string, number> = new Map();
       for (const r of records) {
         if (r.type !== 'expense') {
@@ -80,15 +113,17 @@ struct ExportChartPage {
       this.chartItems = topItems;
       this.totalExpense = total.toFixed(2);
       this.isLoading = false;
-
-      // 等待 Canvas 就绪后绘制
-      setTimeout(() => {
-        this.canvasReady = true;
-        setTimeout(() => { this.drawRingChart(); }, 50);
-      }, 100);
+      // Canvas 节点已存在（重载路径）时 onReady 不会再触发，直接绘制；
+      // 首次/空态转有数据时节点新建，由 Canvas onReady 绘制。不再靠定时器猜就绪。
+      if (this.canvasReady) {
+        this.drawRingChart();
+        this.chartDrawn = topItems.length > 0;
+      }
     } catch (err) {
       console.error(`图表数据加载失败: ${JSON.stringify(err)}`);
-      this.isLoading = false;
+      if (seq === this.loadSeq) {
+        this.isLoading = false;
+      }
     }
   }
 
@@ -129,9 +164,19 @@ struct ExportChartPage {
    * 里已有的二进制复制做法一致，只是入口不再经过字符串）。
    */
   private async saveChartSnapshot(): Promise<void> {
-    if (this.chartItems.length === 0) {
+    // 未绘制完成不截图，避免导出空白环；saving 防连点叠保存选择器
+    if (this.chartItems.length === 0 || this.saving || !this.canvasReady || !this.chartDrawn) {
       return;
     }
+    this.saving = true;
+    try {
+      await this.saveChartSnapshotLocked();
+    } finally {
+      this.saving = false;
+    }
+  }
+
+  private async saveChartSnapshotLocked(): Promise<void> {
     const ctx: common.UIAbilityContext =
       this.getUIContext().getHostContext() as common.UIAbilityContext;
     const tmpPath: string = `${ctx.tempDir}/export_chart_${Date.now()}.png`;
@@ -195,6 +240,11 @@ struct ExportChartPage {
     }
   }
 
+  private canSave(): boolean {
+    return this.chartItems.length > 0 && !this.isLoading && this.canvasReady &&
+      this.chartDrawn && !this.saving;
+  }
+
   build() {
     Column() {
       // 导航栏
@@ -206,7 +256,14 @@ struct ExportChartPage {
         .backgroundColor($r('app.color.surface_secondary'))
         .width(40).height(40)
         .attributeModifier(new GlassIcon())
-        .onClick(() => { router.back(); });
+        .onClick(() => {
+          if (this.saving) {
+            promptAction.showToast({ message: '保存中，请稍候', duration: 1500 });
+            return;
+          }
+          this.leftPage = true;
+          router.back();
+        });
 
         Text('图表导出')
           .fontSize(18)
@@ -219,14 +276,14 @@ struct ExportChartPage {
           Text('保存')
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
-            .fontColor(this.chartItems.length > 0 ? $r('app.color.accent_blue') : $r('app.color.text_light'));
+            .fontColor(this.canSave() ? $r('app.color.accent_blue') : $r('app.color.text_light'));
         }
         .backgroundColor($r('app.color.surface_secondary'))
         .height(40)
         .padding({ left: 16, right: 16 })
-        .enabled(this.chartItems.length > 0 && !this.isLoading)
+        .enabled(this.canSave())
         .attributeModifier(new GlassGhost())
-        .opacity(this.chartItems.length > 0 && !this.isLoading ? 1 : BTN_DISABLED_OPACITY)
+        .opacity(this.canSave() ? 1 : BTN_DISABLED_OPACITY)
         .onClick(() => { this.saveChartSnapshot(); });
       }
       .width('100%')
@@ -267,7 +324,12 @@ struct ExportChartPage {
                 Canvas(this.ringContext)
                   .width(320)
                   .height(320)
-                  .backgroundColor(Color.Transparent);
+                  .backgroundColor(Color.Transparent)
+                  .onReady(() => {
+                    this.canvasReady = true;
+                    this.drawRingChart();
+                    this.chartDrawn = this.chartItems.length > 0;
+                  });
 
                 Column() {
                   Text('总支出')
@@ -330,7 +392,7 @@ struct ExportChartPage {
                 }
                 .width('100%')
                 .padding({ top: 8, bottom: 8 });
-              }, (item: ChartItem) => item.name);
+              }, (item: ChartItem) => `${item.name}_${item.amount}_${item.percent}_${item.color}`);
             }
             .width('100%')
             .padding({ left: 20, right: 20, top: 16, bottom: 16 })

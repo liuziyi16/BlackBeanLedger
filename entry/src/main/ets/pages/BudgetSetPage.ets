@@ -15,10 +15,53 @@ struct BudgetSetPage {
   @State monthSpendText: string = '';
   private prefs: BudgetPreferences = BudgetPreferences.getInstance();
   private db: RecordDatabase = RecordDatabase.getInstance();
+  /** 保存/清除进行中：防连点双 back（area5 L8；孤儿页，恢复入口前先修） */
+  @State saving: boolean = false;
+  /** 用户改过输入框：onPageShow 重读时不覆盖正在编辑的值 */
+  private inputDirty: boolean = false;
+  /** 已离开本页：异步完成回调不再 router.back() 二次退页（area5 M11） */
+  private leftPage: boolean = false;
 
   aboutToAppear(): void {
+    this.leftPage = false;
     this.loadBudget();
     this.loadMonthSpend();
+  }
+
+  /** 返回本页时重读预算与本月支出（area3 L2）；输入已改动时保留用户输入 */
+  onPageShow(): void {
+    this.leftPage = false;
+    if (!this.inputDirty && !this.saving) {
+      this.loadBudget();
+    }
+    this.loadMonthSpend();
+  }
+
+  onPageHide(): void {
+    this.leftPage = true;
+  }
+
+  aboutToDisappear(): void {
+    this.leftPage = true;
+  }
+
+  private goBack(): void {
+    if (this.saving) {
+      promptAction.showToast({ message: '保存中，请稍候', duration: 1500 });
+      return;
+    }
+    if (this.leftPage) {
+      return;
+    }
+    this.leftPage = true;
+    router.back();
+  }
+
+  private finishAndBack(): void {
+    if (!this.leftPage) {
+      this.leftPage = true;
+      router.back();
+    }
   }
 
   private loadBudget(): void {
@@ -40,8 +83,21 @@ struct BudgetSetPage {
     }
   }
 
-  /** 空输入或 0 = 清除预算 */
-  private async clearBudget(): Promise<void> {
+  /** 清除预算按钮：与保存共用 saving 守卫防连点 */
+  private async onClearTap(): Promise<void> {
+    if (this.saving) {
+      return;
+    }
+    this.saving = true;
+    try {
+      await this.clearBudgetLocked();
+    } finally {
+      this.saving = false;
+    }
+  }
+
+  /** 空输入或 0 = 清除预算（调用方已持有 saving 守卫） */
+  private async clearBudgetLocked(): Promise<void> {
     // 注意：putBudget 失败时返回 false 而不是抛错，必须检查返回值
     const ok: boolean = await this.prefs.putBudget(0);
     if (!ok) {
@@ -49,33 +105,42 @@ struct BudgetSetPage {
       return;
     }
     this.budgetInput = '';
+    this.inputDirty = false;
+    // 保存后重算本月支出对照行，不再靠返回页面掩盖（area5 L8）
+    await this.loadMonthSpend();
     promptAction.showToast({ message: '预算已清除', duration: 1500 });
-    router.back();
+    this.finishAndBack();
   }
 
   private async onSave(): Promise<void> {
-    const text: string = this.budgetInput.trim();
-    if (text.length === 0) {
-      await this.clearBudget();
+    if (this.saving) {
       return;
     }
-    const value: number = parseFloat(text);
+    const text: string = this.budgetInput.trim();
+    const value: number = text.length === 0 ? 0 : parseFloat(text);
     if (isNaN(value) || value < 0) {
       promptAction.showToast({ message: '请输入有效的预算金额', duration: 2000 });
       return;
     }
-    if (value === 0) {
-      await this.clearBudget();
-      return;
+    this.saving = true;
+    try {
+      if (value === 0) {
+        await this.clearBudgetLocked();
+        return;
+      }
+      // 注意：putBudget 失败时返回 false 而不是抛错，必须检查返回值
+      const ok: boolean = await this.prefs.putBudget(value);
+      if (!ok) {
+        promptAction.showToast({ message: '保存失败', duration: 2000 });
+        return;
+      }
+      this.inputDirty = false;
+      await this.loadMonthSpend();
+      promptAction.showToast({ message: '预算已保存', duration: 1500 });
+      this.finishAndBack();
+    } finally {
+      this.saving = false;
     }
-    // 注意：putBudget 失败时返回 false 而不是抛错，必须检查返回值
-    const ok: boolean = await this.prefs.putBudget(value);
-    if (!ok) {
-      promptAction.showToast({ message: '保存失败', duration: 2000 });
-      return;
-    }
-    promptAction.showToast({ message: '预算已保存', duration: 1500 });
-    router.back();
   }
 
   build() {
@@ -89,7 +154,7 @@ struct BudgetSetPage {
         .backgroundColor($r('app.color.surface_secondary'))
         .width(40).height(40)
         .attributeModifier(new GlassIcon())
-        .onClick(() => { router.back(); });
+        .onClick(() => { this.goBack(); });
 
         Text('预算设置')
           .fontSize(18)
@@ -107,7 +172,9 @@ struct BudgetSetPage {
         .backgroundColor($r('app.color.surface_secondary'))
         .height(40)
         .padding({ left: 16, right: 16 })
+        .enabled(!this.saving)
         .attributeModifier(new GlassGhost())
+        .opacity(this.saving ? 0.45 : 1)
         .onClick(() => { this.onSave(); });
       }
       .width('100%')
@@ -138,7 +205,7 @@ struct BudgetSetPage {
             .backgroundColor(Color.Transparent)
             .border({ width: { bottom: 2 }, color: $r('app.color.accent_blue') })
             .placeholderColor($r('app.color.text_secondary'))
-            .onChange((value: string) => { this.budgetInput = value; });
+            .onChange((value: string) => { this.budgetInput = value; this.inputDirty = true; });
         }
         .alignItems(VerticalAlign.Center);
 
@@ -162,8 +229,10 @@ struct BudgetSetPage {
           .width('100%')
           .height(48)
           .margin({ top: 16 })
+          .enabled(!this.saving)
           .attributeModifier(new GlassDanger())
-          .onClick(() => { this.clearBudget(); });
+          .opacity(this.saving ? 0.45 : 1)
+          .onClick(() => { this.onClearTap(); });
       }
       .width('100%')
       .padding(20)

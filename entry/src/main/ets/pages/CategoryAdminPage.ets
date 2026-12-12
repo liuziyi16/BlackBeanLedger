@@ -59,8 +59,13 @@ struct AdminFormDialog {
   @State projectIndex: number = 0;
 
   aboutToAppear(): void {
+    // v15（area3 M3）：全部 @State 先重置再灌初值，弹窗实例若被复用
+    // 也不会把上一轮的 submitting/所选项目串到这一轮
+    this.submitting = false;
     this.nameInput = this.initialName;
     this.pickedFlag = this.initialFlag.length > 0 ? this.initialFlag : '支出';
+    this.pickedProject = '';
+    this.projectIndex = 0;
     const opts: SelectOption[] = [{ value: '请选择项目（必选）' }];
     for (const n of this.projectNames) {
       opts.push({ value: n });
@@ -341,6 +346,15 @@ struct AdminConfirmDialog {
  */
 @Component
 export struct CategoryAdminContent {
+  /**
+   * v15 跨文件契约（Index 传入）：当前 Tab 下标 / 数据版本 tick /
+   * 分类数据变更回调。切到分类 Tab（activeTab 变 2）或 tick 变化时
+   * 按需重读树（见 maybeReloadOnEntry）；CRUD 成功后 fire onDataChanged
+   * 通知明细/统计刷新（area3 H2/H4）。
+   */
+  @Prop @Watch('onActiveTabChanged') activeTab: number = 0;
+  @Prop @Watch('onRefreshTickChanged') refreshTick: number = 0;
+  onDataChanged: () => void = () => {};
   /** 当前查看的收支类型 */
   @State currentType: 'expense' | 'income' = 'expense';
   /** 服务端返回的完整树（两种收支都在里面，按 currentType 过滤显示） */
@@ -356,8 +370,17 @@ export struct CategoryAdminContent {
 
   private config: SyncConfig = SyncConfig.getInstance();
   private categoryStore: CategoryStore = CategoryStore.getInstance();
-  /** 正在编辑的行 id（0 = 新建）；弹窗回调是同步的，读这个字段即可 */
-  private editingId: number = 0;
+  /** 列表滚动控制器：切换收支类型时回顶（area4 L3） */
+  private listScroller: Scroller = new Scroller();
+  /** v15：上次成功加载时的 refreshTick / 服务器签名（active uid + url） */
+  private lastLoadedTick: number = -1;
+  private lastLoadedSignature: string = '';
+  private hasLoadedTree: boolean = false;
+  /** loadTree 序号守卫（area5 M9）：只有最新一轮能写状态 */
+  private loadSeq: number = 0;
+  private loadInFlight: boolean = false;
+  private loadingTick: number = -1;
+  private loadingSignature: string = '';
   private formController: CustomDialogController = new CustomDialogController({
     builder: AdminFormDialog({
       mode: AdminFormMode.CreateProject,
@@ -385,6 +408,69 @@ export struct CategoryAdminContent {
 
   aboutToAppear(): void {
     this.loadTree(true);
+  }
+
+  onActiveTabChanged(): void {
+    if (this.activeTab === 2) {
+      this.maybeReloadOnEntry();
+    }
+  }
+
+  onRefreshTickChanged(): void {
+    if (this.activeTab === 2) {
+      this.maybeReloadOnEntry();
+    }
+  }
+
+  /** 当前服务器签名：active uid + url，任一变了旧树就不能再操作 */
+  private configSignature(): string {
+    return `${this.config.getActiveUid()}|${this.config.getServerUrl()}`;
+  }
+
+  /** 树是否来自另一台服务器（换台后未重读完）：此时禁止增删改 */
+  private isStaleTree(): boolean {
+    return this.hasLoadedTree && this.configSignature() !== this.lastLoadedSignature;
+  }
+
+  /**
+   * v15（area3 H2/H4）：切入分类 Tab / tick 变化时按需重读。
+   * tick 变了、处于错误态、或服务器签名变了才拉；同 tick 同签名
+   * 且已加载则跳过，避免每次切 Tab 都打网络（reload storm）。
+   * 签名变了走全屏加载（旧树不可见不可操作），其余后台刷新保留旧树。
+   */
+  private maybeReloadOnEntry(): void {
+    const signature: string = this.configSignature();
+    const signatureChanged: boolean = this.hasLoadedTree &&
+      signature !== this.lastLoadedSignature;
+    const tickChanged: boolean = this.refreshTick !== this.lastLoadedTick;
+    if (this.hasLoadedTree && !signatureChanged && !tickChanged &&
+      this.errorMsg.length === 0) {
+      return;
+    }
+    // 同一 tick+签名已有一轮在拉（activeTab 与 tick 两个 Watch 同帧触发）不重复发
+    if (this.loadInFlight && this.loadingTick === this.refreshTick &&
+      this.loadingSignature === signature) {
+      return;
+    }
+    this.loadTree(signatureChanged || this.errorMsg.length > 0 || !this.hasLoadedTree);
+  }
+
+  /**
+   * 写操作前置检查：busy（CRUD/刷新收尾中）或旧树（已换服务器）
+   * 时给明确提示并挡住，不静默吞掉（area3 M3）。
+   * 返回 true 表示可以继续。
+   */
+  private writeGuard(): boolean {
+    if (this.isStaleTree()) {
+      this.toast('服务器已切换，正在刷新分类，请稍候');
+      this.maybeReloadOnEntry();
+      return false;
+    }
+    if (this.busy || this.isLoading) {
+      this.toast('正在刷新，请稍候');
+      return false;
+    }
+    return true;
   }
 
   // ---------------- 数据 ----------------
@@ -522,8 +608,7 @@ export struct CategoryAdminContent {
 
   /** 项目上移/下移：在当前支出/收入分组内交换位置并持久化顺序 */
   private async moveProject(p: AdminProject, delta: number): Promise<void> {
-    if (this.busy) {
-      this.toast('操作进行中，请稍候');
+    if (!this.writeGuard()) {
       return;
     }
     this.busy = true;
@@ -558,8 +643,7 @@ export struct CategoryAdminContent {
 
   /** 明细上移/下移：在项目内交换位置并持久化该项目下的明细顺序 */
   private async moveDetail(p: AdminProject, d: AdminDetail, delta: number): Promise<void> {
-    if (this.busy) {
-      this.toast('操作进行中，请稍候');
+    if (!this.writeGuard()) {
       return;
     }
     this.busy = true;
@@ -643,42 +727,60 @@ export struct CategoryAdminContent {
     return null;
   }
 
-  private existsProjectId(id: number): boolean {
+  /** 展开的项目是否仍在当前收支类型下（area5 L5：改收支后不残留展开态） */
+  private expandedStillValid(): boolean {
+    const want: string = this.flagWord();
     for (const p of this.allProjects) {
-      if (p.id === id) {
-        return true;
+      if (p.id === this.expandedId) {
+        return p.flag === want;
       }
     }
     return false;
   }
 
   async loadTree(showLoading: boolean): Promise<void> {
+    // v15（area5 M9）：序号守卫，手动刷新与 CRUD 后刷新并发时
+    // 只有最新一轮能写树/错误态，finally 也只关自己那轮的 loading
+    const seq: number = ++this.loadSeq;
+    const tickAtStart: number = this.refreshTick;
+    const signatureAtStart: string = this.configSignature();
+    this.loadInFlight = true;
+    this.loadingTick = tickAtStart;
+    this.loadingSignature = signatureAtStart;
     if (showLoading) {
       this.isLoading = true;
     }
     this.errorMsg = '';
     const client: NocoClient | null = this.makeClient();
     if (client === null) {
-      if (showLoading) {
-        // 首屏加载：清列表并显示错误页
-        this.allProjects = [];
-        this.isLoading = false;
-        this.errorMsg = '未配置同步服务器，请先到「设置 → 数据同步」填写地址与 API Key';
-      } else {
-        // 后台刷新：保留旧数据，只提示，不换成错误页
-        this.toast('未配置同步服务器，已保留旧数据');
-        console.error('分类后台刷新失败：未配置同步服务器');
+      if (seq === this.loadSeq) {
+        this.loadInFlight = false;
+        if (showLoading) {
+          // 首屏加载：清列表并显示错误页（错误态下次切入会自动重试）
+          this.allProjects = [];
+          this.isLoading = false;
+          this.errorMsg = '未配置同步服务器，请先到「设置 → 数据同步」填写地址与 API Key';
+        } else {
+          // 后台刷新：保留旧数据，只提示，不换成错误页
+          this.isLoading = false;
+          this.toast('未配置同步服务器，已保留旧数据');
+          console.error('分类后台刷新失败：未配置同步服务器');
+        }
       }
       return;
     }
     try {
       const res: AdminTreeResult = await client.adminTree();
+      if (seq !== this.loadSeq) {
+        return;
+      }
       if (!res.ok) {
         const msg: string = res.error.length > 0 ? res.error : '加载分类失败';
         if (showLoading) {
           this.errorMsg = msg;
         } else {
-          // 后台刷新失败：保留旧数据，只提示
+          // 后台刷新失败：保留旧数据，只提示；不更新 lastLoadedTick，
+          // 下次切入还会重试
           this.toast('刷新失败，已保留旧数据');
           console.error(`分类后台刷新失败：${msg}`);
         }
@@ -687,11 +789,18 @@ export struct CategoryAdminContent {
         // 应用本地手动排序（服务端顺序作为新项的默认顺序）
         this.applySavedOrder();
         this.version++;
-        if (this.expandedId > 0 && !this.existsProjectId(this.expandedId)) {
+        if (this.expandedId > 0 && !this.expandedStillValid()) {
           this.expandedId = 0;
         }
+        this.hasLoadedTree = true;
+        this.lastLoadedTick = tickAtStart;
+        this.lastLoadedSignature = signatureAtStart;
+        this.errorMsg = '';
       }
     } catch (e) {
+      if (seq !== this.loadSeq) {
+        return;
+      }
       const err = e as Error;
       if (showLoading) {
         this.errorMsg = `加载分类失败：${err.message}`;
@@ -700,11 +809,14 @@ export struct CategoryAdminContent {
         console.error(`分类后台刷新失败：${err.message}`);
       }
     } finally {
-      this.isLoading = false;
+      if (seq === this.loadSeq) {
+        this.isLoading = false;
+        this.loadInFlight = false;
+      }
     }
   }
 
-  /** CRUD 成功后的统一收尾：刷新全局分类缓存 + 重拉树 */
+  /** CRUD 成功后的统一收尾：刷新全局分类缓存 + 重拉树 + 通知其他 Tab */
   private async afterChange(): Promise<void> {
     try {
       // 同一份 CategoryStore.apply 链路（服务端 catsDetail -> 缓存），
@@ -714,6 +826,13 @@ export struct CategoryAdminContent {
       // 缓存刷新失败不阻塞：本页的树已经是最新的
     }
     await this.loadTree(false);
+    // v15（area3 H4）：通知 Index 递增数据 tick，明细/统计立刻跟随
+    // 改名/改收支，不再等轮询或重启；回调抛错不影响本页收尾
+    try {
+      this.onDataChanged();
+    } catch (e) {
+      console.error('CategoryAdmin: onDataChanged 回调失败');
+    }
   }
 
   // ---------------- 颜色 ----------------
@@ -742,8 +861,12 @@ export struct CategoryAdminContent {
 
   // ---------------- 弹窗 ----------------
 
-  private openForm(mode: AdminFormMode, name: string, flag: string, project: string,
-    onDelete?: () => void): void {
+  private openForm(mode: AdminFormMode, targetId: number, name: string, flag: string,
+    project: string, onDelete?: () => void): void {
+    // busy/旧树期间不打开表单：避免拿旧名编辑把刚改好的名字改回去
+    if (!this.writeGuard()) {
+      return;
+    }
     this.formController = new CustomDialogController({
       builder: AdminFormDialog({
         mode: mode,
@@ -751,8 +874,9 @@ export struct CategoryAdminContent {
         initialFlag: flag,
         initialProject: project,
         projectNames: this.projectNamesForDetail(),
+        // v15（area3 M3）：编辑目标 id 随闭包捕获，不再读共享 editingId 字段
         onConfirm: (n: string, f: string, pj: string, done?: (ok: boolean) => void): void => {
-          this.submitForm(mode, n, f, pj, done);
+          this.submitForm(mode, targetId, n, f, pj, done);
         },
         onDelete: onDelete
       }),
@@ -765,26 +889,22 @@ export struct CategoryAdminContent {
   }
 
   private newProject(): void {
-    this.editingId = 0;
-    this.openForm(AdminFormMode.CreateProject, '', this.flagWord(), '', undefined);
+    this.openForm(AdminFormMode.CreateProject, 0, '', this.flagWord(), '', undefined);
   }
 
   private editProject(p: AdminProject): void {
-    this.editingId = p.id;
-    this.openForm(AdminFormMode.EditProject, p.name, p.flag, '', (): void => {
+    this.openForm(AdminFormMode.EditProject, p.id, p.name, p.flag, '', (): void => {
       this.askDeleteProject(p);
     });
   }
 
   /** 从项目里加明细：项目已预选 */
   private newDetailOf(projectName: string): void {
-    this.editingId = 0;
-    this.openForm(AdminFormMode.CreateDetail, '', this.flagWord(), projectName, undefined);
+    this.openForm(AdminFormMode.CreateDetail, 0, '', this.flagWord(), projectName, undefined);
   }
 
   private editDetail(d: AdminDetail, p: AdminProject): void {
-    this.editingId = d.id;
-    this.openForm(AdminFormMode.EditDetail, d.name, p.flag, p.name, (): void => {
+    this.openForm(AdminFormMode.EditDetail, d.id, d.name, p.flag, p.name, (): void => {
       this.askDeleteDetail(d, p);
     });
   }
@@ -807,9 +927,10 @@ export struct CategoryAdminContent {
 
   // ---------------- 写操作 ----------------
 
-  private async submitForm(mode: AdminFormMode, name: string, flag: string,
+  private async submitForm(mode: AdminFormMode, targetId: number, name: string, flag: string,
     project: string, done?: (ok: boolean) => void): Promise<void> {
-    if (this.busy) {
+    if (!this.writeGuard()) {
+      // 不静默失败：writeGuard 已 toast，表单恢复可编辑
       done?.(false);
       return;
     }
@@ -819,7 +940,7 @@ export struct CategoryAdminContent {
     // 与服务端返回的明细重名错误用同一个确认弹窗展示，避免 toast 一闪而过。
     if (mode === AdminFormMode.CreateProject || mode === AdminFormMode.EditProject) {
       for (const p of this.allProjects) {
-        if (p.id !== this.editingId && this.isSameName(p.name, name)) {
+        if (p.id !== targetId && this.isSameName(p.name, name)) {
           this.openConfirm('保存失败', `已存在同名项目「${p.name}」`, '知道了', (): void => {
           });
           done?.(false);
@@ -828,7 +949,7 @@ export struct CategoryAdminContent {
       }
     } else {
       // 明细重名范围是「项目 + 明细」；未改项目时按编辑中的明细原属项目算
-      const targetName: string = project.length > 0 ? project : this.projectOfDetail(this.editingId);
+      const targetName: string = project.length > 0 ? project : this.projectOfDetail(targetId);
       const target: AdminProject | null = targetName.length > 0 ? this.projectByName(targetName) : null;
       if (target !== null) {
         // 明细所属项目的收支 flag 必须与所选收支一致（下拉已按当前类型过滤，这里是兜底校验）
@@ -838,7 +959,7 @@ export struct CategoryAdminContent {
           return;
         }
         for (const d of target.details) {
-          if (d.id !== this.editingId && this.isSameName(d.name, name)) {
+          if (d.id !== targetId && this.isSameName(d.name, name)) {
             this.openConfirm('保存失败', `项目「${target.name}」下已有明细「${d.name}」`, '知道了', (): void => {
             });
             done?.(false);
@@ -860,7 +981,7 @@ export struct CategoryAdminContent {
     let oldDetailProject: string = '';
     if (mode === AdminFormMode.EditProject) {
       for (const p of this.allProjects) {
-        if (p.id === this.editingId) {
+        if (p.id === targetId) {
           oldProjectName = p.name;
           oldProjectFlag = p.flag;
           break;
@@ -869,7 +990,7 @@ export struct CategoryAdminContent {
     } else if (mode === AdminFormMode.EditDetail) {
       for (const p of this.allProjects) {
         for (const d of p.details) {
-          if (d.id === this.editingId) {
+          if (d.id === targetId) {
             oldDetailName = d.name;
             oldDetailProject = p.name;
             break;
@@ -888,7 +1009,7 @@ export struct CategoryAdminContent {
       if (mode === AdminFormMode.CreateProject) {
         res = await client.adminCreateProject(name, flag);
       } else if (mode === AdminFormMode.EditProject) {
-        res = await client.adminUpdateProject(this.editingId, name, flag);
+        res = await client.adminUpdateProject(targetId, name, flag);
       } else if (mode === AdminFormMode.CreateDetail) {
         if (project.length === 0) {
           this.toast('请先选择项目');
@@ -898,9 +1019,9 @@ export struct CategoryAdminContent {
         }
         res = await client.adminCreateDetail(project, name);
       } else if (project.length > 0) {
-        res = await client.adminUpdateDetail(this.editingId, name, project);
+        res = await client.adminUpdateDetail(targetId, name, project);
       } else {
-        res = await client.adminUpdateDetail(this.editingId, name);
+        res = await client.adminUpdateDetail(targetId, name);
       }
       if (!res.ok) {
         const msg: string = res.error.length > 0 ? res.error : '保存失败';
@@ -942,6 +1063,11 @@ export struct CategoryAdminContent {
       this.toast(tip);
       notified = true;
       done?.(true);
+      // 项目改了收支类型：展开态清掉，切回原类型不残留（area5 L5）
+      if (mode === AdminFormMode.EditProject && flag !== oldProjectFlag &&
+        this.expandedId === targetId) {
+        this.expandedId = 0;
+      }
       // 后台刷新分类缓存与树，网络慢/失败都不影响弹窗已关闭
       await this.afterChange();
     } catch (e) {
@@ -987,6 +1113,9 @@ export struct CategoryAdminContent {
   }
 
   private async askDeleteProject(p: AdminProject): Promise<void> {
+    if (!this.writeGuard()) {
+      return;
+    }
     const n: number = p.details.length;
     // 删除前先数本地有多少条记录在用这个项目名，确认时说清楚影响范围。
     // 产品选择（最不破坏数据）：记录不删除、不改写，保留原项目名，
@@ -1019,7 +1148,8 @@ export struct CategoryAdminContent {
   }
 
   private async doDeleteProject(id: number, force: boolean): Promise<void> {
-    if (this.busy) {
+    if (!this.writeGuard()) {
+      // 确认框已关但删除没执行时必须让用户知道（area3 M3）
       return;
     }
     const client: NocoClient | null = this.makeClient();
@@ -1042,7 +1172,9 @@ export struct CategoryAdminContent {
         }
         return;
       }
-      this.expandedId = 0;
+      if (this.expandedId === id) {
+        this.expandedId = 0;
+      }
       this.toast(res.recordsAffected > 0 ? `已删除，${res.recordsAffected} 条历史记录受影响` : '已删除');
       await this.afterChange();
     } catch (e) {
@@ -1054,6 +1186,9 @@ export struct CategoryAdminContent {
   }
 
   private async askDeleteDetail(d: AdminDetail, p: AdminProject): Promise<void> {
+    if (!this.writeGuard()) {
+      return;
+    }
     // 同项目删除：记录保留原明细名，不删除、不改写；先数清本地影响条数再确认
     let recordCount: number = 0;
     try {
@@ -1071,7 +1206,7 @@ export struct CategoryAdminContent {
   }
 
   private async doDeleteDetail(id: number, force: boolean): Promise<void> {
-    if (this.busy) {
+    if (!this.writeGuard()) {
       return;
     }
     const client: NocoClient | null = this.makeClient();
@@ -1479,6 +1614,8 @@ export struct CategoryAdminContent {
             if (this.currentType !== t) {
               this.currentType = t;
               this.expandedId = 0;
+              // 切换收支回顶，不停留在上一类型的滚动偏移（area4 L3）
+              this.listScroller.scrollEdge(Edge.Top);
             }
           },
           incomeColor: this.flagColor('收入'),
@@ -1504,7 +1641,7 @@ export struct CategoryAdminContent {
         } else if (this.filteredProjects().length === 0) {
           this.buildEmpty();
         } else {
-          Scroll() {
+          Scroll(this.listScroller) {
             Column() {
               ForEach(this.filteredProjects(), (p: AdminProject) => {
                 this.buildProjectCard(p);

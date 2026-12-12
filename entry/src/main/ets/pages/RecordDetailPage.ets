@@ -1,4 +1,6 @@
 import { promptAction, router } from '@kit.ArkUI';
+import { preferences } from '@kit.ArkData';
+import { common } from '@kit.AbilityKit';
 import { Record } from '../model/RecordModel';
 import { RecordDatabase } from '../database/RecordDatabase';
 import { getCategoryIcon, categoryLabel } from '../constants/CategoryConstants';
@@ -6,6 +8,7 @@ import { DateUtil } from '../utils/DateUtil';
 import { GlassDanger, GlassGhost, GlassIcon } from '../styles/GlassButton';
 import { SyncConfig } from '../common/SyncConfig';
 import { SyncService } from '../common/SyncService';
+import { BTN_DISABLED_OPACITY } from '../styles/DesignTokens';
 
 /** 详情页路由参数 */
 class DetailParams {
@@ -19,19 +22,84 @@ class DetailParams {
 @Component
 struct RecordDetailPage {
   @State record: Record | null = null;
+  /** 重读进行中：期间禁用编辑/删除，避免带走旧快照覆盖新修改（area3 H5/area5 H5） */
+  @State loading: boolean = false;
+  /** 隐藏金额（与明细页同一 app_settings/hide_amount 开关，area4 M2）；
+   *  默认先遮，偏好读到后再按开关显示，避免首帧露金额 */
+  @State hideAmount: boolean = true;
   private db: RecordDatabase = RecordDatabase.getInstance();
   /** 本页展示的记录 id，onPageShow 时按它重读 */
   private recordId: number = 0;
-  /** 正在加载/删除/跳转编辑，防双击叠页与重复删除 */
-  private busy: boolean = false;
+  /** 正在删除/跳转编辑，防双击叠页与重复删除 */
+  @State busy: boolean = false;
+  /** 删除确认框已打开，防双击叠两个对话框（area3 M5） */
+  private deleteDialogOpen: boolean = false;
+  /** loadRecord 序号：旧请求晚返回不覆盖新结果 */
+  private loadSeq: number = 0;
+  /** 已离开/被覆盖：异步完成不再 toast/back 二次退页（area5 M11） */
+  private leftPage: boolean = false;
+  private settingsStore: preferences.Preferences | null = null;
+  /** 同步完成（本地数据有变）时重读本条；被删则提示并返回（area3 M6） */
+  private syncListener: () => void = () => {
+    if (!this.leftPage && !this.busy && this.recordId > 0) {
+      this.loadRecord(this.recordId, true);
+    }
+  };
 
   aboutToAppear(): void {
+    this.leftPage = false;
+    SyncService.getInstance().addSyncListener(this.syncListener);
+    this.loadHideAmount();
     const params = router.getParams() as DetailParams;
     if (params && params.id) {
       this.recordId = params.id;
       this.loadRecord(params.id);
     } else {
       promptAction.showToast({ message: '记录不存在', duration: 2000 });
+      this.leftPage = true;
+      router.back();
+    }
+  }
+
+  onPageHide(): void {
+    this.leftPage = true;
+  }
+
+  aboutToDisappear(): void {
+    this.leftPage = true;
+    SyncService.getInstance().removeSyncListener(this.syncListener);
+  }
+
+  /** 读隐藏金额开关（与 Index 同一 store/key） */
+  private async loadHideAmount(): Promise<void> {
+    try {
+      if (this.settingsStore === null) {
+        const ctx: common.UIAbilityContext =
+          this.getUIContext().getHostContext() as common.UIAbilityContext;
+        this.settingsStore = await preferences.getPreferences(ctx, 'app_settings');
+      }
+      this.hideAmount = (this.settingsStore.getSync('hide_amount', false) as boolean) ?? false;
+    } catch (e) {
+      // 读不到保持遮罩，宁可多遮一帧
+    }
+  }
+
+  private goBack(): void {
+    if (this.busy) {
+      promptAction.showToast({ message: '处理中，请稍候', duration: 1500 });
+      return;
+    }
+    if (this.leftPage) {
+      return;
+    }
+    this.leftPage = true;
+    router.back();
+  }
+
+  /** 异步路径的退页：已离开则不退，避免把下一层也弹掉 */
+  private finishAndBack(): void {
+    if (!this.leftPage) {
+      this.leftPage = true;
       router.back();
     }
   }
@@ -42,47 +110,87 @@ struct RecordDetailPage {
    * 再点编辑会以旧数据整表覆盖刚保存的修改）。
    */
   onPageShow(): void {
+    this.leftPage = false;
+    this.loadHideAmount();
     if (this.recordId > 0 && this.record !== null) {
       this.loadRecord(this.recordId);
     }
   }
 
-  private async loadRecord(id: number): Promise<void> {
+  private async loadRecord(id: number, fromSync: boolean = false): Promise<void> {
+    const seq: number = ++this.loadSeq;
+    this.loading = true;
     try {
       const result: Record | null = await this.db.getRecordById(id);
+      if (seq !== this.loadSeq) {
+        return;
+      }
       if (result) {
         this.record = result;
-      } else {
-        promptAction.showToast({ message: '记录不存在', duration: 2000 });
-        router.back();
+      } else if (!this.leftPage) {
+        promptAction.showToast({
+          message: fromSync ? '这条记录已在其他地方删除' : '记录不存在',
+          duration: 2000
+        });
+        this.finishAndBack();
       }
     } catch (err) {
-      promptAction.showToast({ message: '加载失败', duration: 2000 });
-      router.back();
+      if (seq === this.loadSeq && !this.leftPage) {
+        promptAction.showToast({ message: '加载失败', duration: 2000 });
+        this.finishAndBack();
+      }
+    } finally {
+      if (seq === this.loadSeq) {
+        this.loading = false;
+      }
     }
   }
 
-  private onEdit(): void {
-    if (this.record && !this.busy) {
-      this.busy = true;
-      router.pushUrl({
+  /** 编辑前再按 id 现读一次，绝不带旧快照进表单（与 loading 禁用双保险） */
+  private async onEdit(): Promise<void> {
+    if (!this.record || this.busy || this.loading || this.deleteDialogOpen) {
+      return;
+    }
+    this.busy = true;
+    try {
+      const fresh: Record | null = await this.db.getRecordById(this.recordId);
+      if (this.leftPage) {
+        return;
+      }
+      if (!fresh) {
+        promptAction.showToast({ message: '记录不存在', duration: 2000 });
+        this.finishAndBack();
+        return;
+      }
+      this.record = fresh;
+      await router.pushUrl({
         url: 'pages/AddRecordPage',
-        params: { record: this.record }
-      }).then(() => {
-        this.busy = false;
-      }).catch(() => {
-        this.busy = false;
+        params: { record: fresh }
       });
+    } catch (err) {
+      if (!this.leftPage) {
+        promptAction.showToast({ message: '打开编辑失败', duration: 2000 });
+      }
+    } finally {
+      this.busy = false;
     }
   }
 
   private showDeleteDialog(): void {
+    if (!this.record || this.busy || this.loading || this.deleteDialogOpen) {
+      return;
+    }
+    this.deleteDialogOpen = true;
     AlertDialog.show({
       title: '确认删除',
       message: '确定要删除这条记录吗？',
+      cancel: () => {
+        this.deleteDialogOpen = false;
+      },
       primaryButton: {
         value: '取消',
         action: () => {
+          this.deleteDialogOpen = false;
         }
       },
       secondaryButton: {
@@ -90,6 +198,7 @@ struct RecordDetailPage {
         fontColor: $r('app.color.expense_red'),
         backgroundColor: $r('app.color.category_bg_expense'),
         action: () => {
+          this.deleteDialogOpen = false;
           this.deleteRecord();
         }
       }
@@ -110,23 +219,27 @@ struct RecordDetailPage {
   }
 
   private async deleteRecord(): Promise<void> {
-    if (!this.record || this.busy) {
+    if (!this.record || this.busy || this.loading) {
       return;
     }
     this.busy = true;
     try {
       await this.db.deleteRecord(this.record.id);
-      promptAction.showToast({ message: '删除成功', duration: 2000 });
       // v13：删除和保存一样触发静默同步，墓碑尽快推到服务端；
       // 没网时墓碑留在本地，恢复网络后轮询会自动补推。
       this.autoSyncAfterDelete();
-      router.back();
+      if (!this.leftPage) {
+        promptAction.showToast({ message: '删除成功', duration: 2000 });
+        this.finishAndBack();
+      }
     } catch (err) {
       const e = err as Error;
       if (e.message === '记录已不存在') {
-        promptAction.showToast({ message: '这条记录已不存在', duration: 2000 });
-        router.back();
-      } else {
+        if (!this.leftPage) {
+          promptAction.showToast({ message: '这条记录已不存在', duration: 2000 });
+          this.finishAndBack();
+        }
+      } else if (!this.leftPage) {
         promptAction.showToast({ message: '删除失败', duration: 2000 });
       }
     } finally {
@@ -146,7 +259,7 @@ struct RecordDetailPage {
         .width(40)
         .height(40)
         .attributeModifier(new GlassIcon())
-        .onClick(() => { router.back(); });
+        .onClick(() => { this.goBack(); });
 
         Text('明细详情')
           .fontSize(18)
@@ -161,6 +274,15 @@ struct RecordDetailPage {
       .height(56)
       .padding({ left: 8, right: 8 })
       .backgroundColor($r('app.color.card_background'));
+
+      if (this.loading) {
+        Text('刷新中…')
+          .fontSize(12)
+          .fontColor($r('app.color.text_secondary'))
+          .width('100%')
+          .textAlign(TextAlign.Center)
+          .margin({ top: 8 });
+      }
 
       if (this.record) {
         this.buildContent();
@@ -207,7 +329,8 @@ struct RecordDetailPage {
         .margin({ bottom: 24 });
 
         // 金额
-        Text(`${this.record!.type === 'expense' ? '-' : '+'}¥${this.record!.amount.toFixed(2)}`)
+        Text(this.hideAmount ? '¥ ****' :
+          `${this.record!.type === 'expense' ? '-' : '+'}¥${this.record!.amount.toFixed(2)}`)
           .fontSize(44)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.record!.type === 'expense' ?
@@ -220,16 +343,17 @@ struct RecordDetailPage {
         // 分割线
         Divider().color($r('app.color.divider')).margin({ bottom: 20 });
 
-        // 详情信息
-        this.buildInfoRow('日期', DateUtil.formatDateDisplay(this.record!.date));
-        this.buildInfoRow('时间', DateUtil.formatTimeDisplay(this.record!.date));
+        // 详情信息：按 key 在 builder 内直读 this.record，避免字符串参数
+        // 在组件复用时不重应用、编辑返回后四行停旧值（area2 M1）
+        this.buildInfoRow('date');
+        this.buildInfoRow('time');
 
         if (this.record!.detail !== undefined && this.record!.detail !== null && this.record!.detail.length > 0) {
-          this.buildInfoRow('明细', this.record!.detail);
+          this.buildInfoRow('detail');
         }
 
         if (this.record!.note) {
-          this.buildInfoRow('备注', this.record!.note);
+          this.buildInfoRow('note');
         }
       }
       .width('100%')
@@ -251,7 +375,9 @@ struct RecordDetailPage {
           .height(52)
           .backgroundColor($r('app.color.surface_secondary'))
           .margin({ right: 6 })
+          .enabled(!this.loading && !this.busy)
           .attributeModifier(new GlassGhost())
+          .opacity(!this.loading && !this.busy ? 1 : BTN_DISABLED_OPACITY)
           .onClick(() => { this.onEdit(); });
 
         Button('删除')
@@ -262,7 +388,9 @@ struct RecordDetailPage {
           .height(52)
           .backgroundColor($r('app.color.category_bg_expense'))
           .margin({ left: 6 })
+          .enabled(!this.loading && !this.busy)
           .attributeModifier(new GlassDanger())
+          .opacity(!this.loading && !this.busy ? 1 : BTN_DISABLED_OPACITY)
           .onClick(() => { this.showDeleteDialog(); });
       }
       .width('100%')
@@ -272,15 +400,45 @@ struct RecordDetailPage {
     .layoutWeight(1);
   }
 
+  private infoLabel(key: string): string {
+    if (key === 'date') {
+      return '日期';
+    }
+    if (key === 'time') {
+      return '时间';
+    }
+    if (key === 'detail') {
+      return '明细';
+    }
+    return '备注';
+  }
+
+  /** 直读 @State record，依赖被追踪，重读后必然刷新 */
+  private infoValue(key: string): string {
+    if (!this.record) {
+      return '';
+    }
+    if (key === 'date') {
+      return DateUtil.formatDateDisplay(this.record.date);
+    }
+    if (key === 'time') {
+      return DateUtil.formatTimeDisplay(this.record.date);
+    }
+    if (key === 'detail') {
+      return this.record.detail ?? '';
+    }
+    return this.record.note ?? '';
+  }
+
   @Builder
-  buildInfoRow(label: string, value: string) {
+  buildInfoRow(key: string) {
     Row() {
-      Text(label)
+      Text(this.infoLabel(key))
         .fontSize(14)
         .fontColor($r('app.color.text_secondary'))
         .width(60);
 
-      Text(value)
+      Text(this.infoValue(key))
         .fontSize(14)
         .fontColor($r('app.color.text_primary'))
         .layoutWeight(1);

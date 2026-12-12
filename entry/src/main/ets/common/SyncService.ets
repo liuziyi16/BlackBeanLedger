@@ -59,6 +59,13 @@ export class SyncService {
   private selector: ServerSelector = ServerSelector.getInstance();
   private categoryStore: CategoryStore = CategoryStore.getInstance();
   private running: boolean = false;
+  /**
+   * v15（area3 H4）：同步完成监听者。同步 ok 且本地真有变化
+   * （拉取/远端删除对账/冲突副本/分类刷新）时通知界面刷新；
+   * 失败或无变化不通知。rev 已被本轮消费，轮询事后发现不了，
+   * 没有这个通知拉到的数据会永久不可见直到手动操作。
+   */
+  private syncListeners: (() => void)[] = [];
   /** 轮询选路/问 rev 进行中标记：探活慢时防 30 秒定时器叠加并发轮询 */
   private polling: boolean = false;
   /** 上一轮同步尝试的结束时刻与成败（轮询补推失败退避用，内存态即可） */
@@ -79,6 +86,30 @@ export class SyncService {
 
   isRunning(): boolean {
     return this.running;
+  }
+
+  /** v15：注册同步完成监听（同一函数重复注册只保留一份） */
+  addSyncListener(fn: () => void): void {
+    if (this.syncListeners.indexOf(fn) < 0) {
+      this.syncListeners.push(fn);
+    }
+  }
+
+  /** v15：注销同步完成监听（页面销毁时调用，防写已销毁组件） */
+  removeSyncListener(fn: () => void): void {
+    this.syncListeners = this.syncListeners.filter((one: () => void): boolean => one !== fn);
+  }
+
+  /** 逐个通知监听者；单个监听者抛错不影响同步结论与其余监听者 */
+  private notifySyncListeners(): void {
+    const listeners: (() => void)[] = this.syncListeners.slice();
+    for (const fn of listeners) {
+      try {
+        fn();
+      } catch (e) {
+        console.error('SyncService: 同步监听者执行失败');
+      }
+    }
   }
 
   /** 暴露选路服务给设置页（探活状态展示 / 手动测试 / 主动选路） */
@@ -178,6 +209,9 @@ export class SyncService {
     let removed: number = 0;
     let conflicts: number = 0;
     let ok: boolean = false;
+    // v15：本轮分类是否刷新成功 / 是否需要在收尾通知 UI（见 syncListeners 注释）
+    let categoriesRefreshed: boolean = false;
+    let shouldNotify: boolean = false;
     const problems: string[] = [];
     const warnings: string[] = [];
     try {
@@ -201,6 +235,7 @@ export class SyncService {
 
       // ---------- 0. 刷新分类 + 拉全量快照 ----------
       const catOk: boolean = await this.refreshCategories();
+      categoriesRefreshed = catOk;
       if (!catOk) {
         warnings.push('分类刷新失败');
       }
@@ -566,6 +601,10 @@ export class SyncService {
         ok: ok, pushed: pushed, pulled: pulled, skipped: skipped,
         removed: removed, conflicts: conflicts, message: msg
       };
+      // v15：ok 且本地有变化才通知（分类刷新也算，即使记录没变）；
+      // 实际通知放在 finally 里 running 复位之后，监听者里再触发
+      // 同步/轮询不会被本轮 running 挡住。失败路径永不通知。
+      shouldNotify = ok && (pulled > 0 || removed > 0 || conflicts > 0 || categoriesRefreshed);
       return result;
     } catch (e) {
       const err = e as Error;
@@ -587,6 +626,9 @@ export class SyncService {
       this.running = false;
       this.lastAttemptAt = Date.now();
       this.lastAttemptOk = ok;
+      if (shouldNotify) {
+        this.notifySyncListeners();
+      }
     }
   }
 

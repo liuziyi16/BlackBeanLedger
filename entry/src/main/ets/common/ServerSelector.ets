@@ -3,6 +3,9 @@ import { NocoClient } from './NocoClient';
 
 /** 单台服务器的探活结果 */
 export interface ProbeResult {
+  /** v15（area3 M12）：稳定身份。结果一律按 uid 存取，删服务器后
+   * 其余结果不会因下标左移而整体错位；index 只是展示时的当前位置。 */
+  uid: string;
   index: number;
   ok: boolean;
   latency: number;
@@ -22,11 +25,11 @@ export interface ProbeResult {
 export class ServerSelector {
   private static instance: ServerSelector | null = null;
   private config: SyncConfig = SyncConfig.getInstance();
-  private results: Map<number, ProbeResult> = new Map<number, ProbeResult>();
+  private results: Map<string, ProbeResult> = new Map<string, ProbeResult>();
   private probeTimer: number = -1;
   private probing: boolean = false;
-  /** 临时失败次数：索引 -> 连续失败数，用于降权 */
-  private failCount: Map<number, number> = new Map<number, number>();
+  /** 临时失败次数：服务器 uid -> 连续失败数，用于降权 */
+  private failCount: Map<string, number> = new Map<string, number>();
   private static readonly PROBE_INTERVAL_MS: number = 60 * 1000;
 
   private constructor() {
@@ -75,6 +78,7 @@ export class ServerSelector {
     } finally {
       this.probing = false;
     }
+    this.pruneStaleResults();
     return this.snapshot();
   }
 
@@ -93,6 +97,7 @@ export class ServerSelector {
     }
     const latency: number = Date.now() - start;
     const result: ProbeResult = {
+      uid: server.uid,
       index: index,
       ok: ok,
       latency: latency,
@@ -100,9 +105,19 @@ export class ServerSelector {
       alias: server.alias,
       url: server.url
     };
-    this.results.set(index, result);
-    if (ok) {
-      this.failCount.delete(index);
+    // 探活途中这台被删了：结果不再落表，免得删掉的服务器「复活」占位
+    let stillExists: boolean = false;
+    for (const s of this.config.getServers()) {
+      if (s.uid === server.uid) {
+        stillExists = true;
+        break;
+      }
+    }
+    if (stillExists) {
+      this.results.set(server.uid, result);
+      if (ok) {
+        this.failCount.delete(server.uid);
+      }
     }
     return result;
   }
@@ -120,7 +135,7 @@ export class ServerSelector {
     const candidates: number[] = ordered.slice(0, 3);
     for (const idx of candidates) {
       await this.probeOne(idx, servers[idx]);
-      const r: ProbeResult | undefined = this.results.get(idx);
+      const r: ProbeResult | undefined = this.results.get(servers[idx].uid);
       if (r !== undefined && r.ok) {
         // v13：只在已复测成功的候选里选。旧逻辑复测后重新全排序，
         // 第 4 台若留有旧的「局域网+成功」记录会排到刚复测成功的
@@ -146,8 +161,8 @@ export class ServerSelector {
     }
     const self = this;
     indexes.sort((a: number, b: number): number => {
-      const ra: ProbeResult | undefined = self.results.get(a);
-      const rb: ProbeResult | undefined = self.results.get(b);
+      const ra: ProbeResult | undefined = self.results.get(servers[a].uid);
+      const rb: ProbeResult | undefined = self.results.get(servers[b].uid);
       const oka: boolean = ra !== undefined && ra.ok;
       const okb: boolean = rb !== undefined && rb.ok;
       // 探活结果缺失时保守视为可用（首次还没探活完也要能同步）
@@ -161,8 +176,8 @@ export class ServerSelector {
         return servers[a].isLan ? -1 : 1;
       }
       // 连续失败少优先
-      const fa: number = self.failCount.get(a) ?? 0;
-      const fb: number = self.failCount.get(b) ?? 0;
+      const fa: number = self.failCount.get(servers[a].uid) ?? 0;
+      const fb: number = self.failCount.get(servers[b].uid) ?? 0;
       if (fa !== fb) {
         return fa - fb;
       }
@@ -176,12 +191,43 @@ export class ServerSelector {
 
   /** 同步/请求失败时调用：给当前服务器降权，下次选路会换一台 */
   reportFailure(): void {
-    const idx: number = this.config.getActiveIndex();
-    const n: number = (this.failCount.get(idx) ?? 0) + 1;
-    this.failCount.set(idx, n);
-    const r: ProbeResult | undefined = this.results.get(idx);
+    const uid: string = this.config.getActiveUid();
+    if (uid.length === 0) {
+      return;
+    }
+    const n: number = (this.failCount.get(uid) ?? 0) + 1;
+    this.failCount.set(uid, n);
+    const r: ProbeResult | undefined = this.results.get(uid);
     if (r !== undefined) {
       r.ok = false;
+    }
+  }
+
+  /** v15：服务器被删除时丢弃它的探活结果与失败计数（设置页删除时调用） */
+  forgetServer(uid: string): void {
+    this.results.delete(uid);
+    this.failCount.delete(uid);
+  }
+
+  /** 清掉配置里已不存在的 uid 的残留结果（删除/换配置后的兜底） */
+  private pruneStaleResults(): void {
+    const alive: string[] = [];
+    for (const s of this.config.getServers()) {
+      alive.push(s.uid);
+    }
+    const stale: string[] = [];
+    this.results.forEach((v: ProbeResult, k: string) => {
+      if (alive.indexOf(k) < 0) {
+        stale.push(k);
+      }
+    });
+    this.failCount.forEach((v: number, k: string) => {
+      if (alive.indexOf(k) < 0 && stale.indexOf(k) < 0) {
+        stale.push(k);
+      }
+    });
+    for (const uid of stale) {
+      this.forgetServer(uid);
     }
   }
 
@@ -190,12 +236,17 @@ export class ServerSelector {
     const servers: ServerEntry[] = this.config.getServers();
     const list: ProbeResult[] = [];
     for (let i: number = 0; i < servers.length; i++) {
-      const r: ProbeResult | undefined = this.results.get(i);
+      const r: ProbeResult | undefined = this.results.get(servers[i].uid);
       if (r !== undefined) {
-        list.push(r);
+        // 按 uid 命中；index/isLan/alias/url 用当前配置刷新，
+        // 删行移位后展示的仍是这台自己的结果与当前位置
+        list.push({
+          uid: servers[i].uid, index: i, ok: r.ok, latency: r.latency,
+          isLan: servers[i].isLan, alias: servers[i].alias, url: servers[i].url
+        });
       } else {
         list.push({
-          index: i, ok: false, latency: -1,
+          uid: servers[i].uid, index: i, ok: false, latency: -1,
           isLan: servers[i].isLan, alias: servers[i].alias, url: servers[i].url
         });
       }
@@ -212,9 +263,20 @@ export class ServerSelector {
     return await this.probeOne(index, servers[index]);
   }
 
+  /** v15：按 uid 手动探活（卡片闭包只带 uid，删行移位后不会测错台） */
+  async probeServerByUid(uid: string): Promise<ProbeResult | null> {
+    const servers: ServerEntry[] = this.config.getServers();
+    for (let i: number = 0; i < servers.length; i++) {
+      if (servers[i].uid === uid) {
+        return await this.probeOne(i, servers[i]);
+      }
+    }
+    return null;
+  }
+
   /** 当前正在使用的服务器探活结果 */
   getActiveResult(): ProbeResult | null {
-    const idx: number = this.config.getActiveIndex();
-    return this.results.get(idx) ?? null;
+    const uid: string = this.config.getActiveUid();
+    return uid.length > 0 ? (this.results.get(uid) ?? null) : null;
   }
 }

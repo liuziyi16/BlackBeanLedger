@@ -63,6 +63,13 @@ export class CategoryStore {
   /** 手动排序：项目 -> 明细顺序 */
   private orderDetail: Map<string, string[]> = new Map<string, string[]>();
   private loaded: boolean = false;
+  /**
+   * v15：颜色版本。服务端分类/颜色刷新（apply）、
+   * 本地缓存首次读入颜色、改名迁移颜色键时递增。
+   * 界面把 getColorVersion() 编进 ForEach key / 派生签名，
+   * 改色后旧组件不会因 key 不变而残留旧颜色（area1 F5 同类）。
+   */
+  private colorVersion: number = 0;
 
   private constructor() {
   }
@@ -105,6 +112,9 @@ export class CategoryStore {
     const mm: Map<string, string[]> = this.deserializeDetailMap(await this.getPrefString(KEY_DETAIL_MAP));
     if (mm.size > 0) {
       this.detailMap = mm;
+    }
+    if (this.colorDetail.size > 0 || this.colorCat.size > 0 || this.colorFlag.size > 0) {
+      this.colorVersion++;
     }
     this.orderProject = this.parseStringArray(await this.getPrefString(KEY_ORDER_PROJECT));
     const om: Map<string, string[]> = this.deserializeDetailMap(await this.getPrefString(KEY_ORDER_DETAIL));
@@ -364,6 +374,9 @@ export class CategoryStore {
       this.serializeColors(this.colorDetail) + this.serializeColors(this.colorCat) +
       this.serializeColors(this.colorFlag) + this.serializeDetailMap(this.detailMap);
     const changed: boolean = afterStr !== beforeStr;
+    // v15：每次服务端分类/颜色刷新（refreshCategories -> apply）都递增版本，
+    // 界面 key 里的颜色版本随之变化，改色/换图标后旧组件必重建
+    this.colorVersion++;
     if (this.prefs) {
       try {
         await this.prefs.put(KEY_EXPENSE, JSON.stringify(this.expense));
@@ -382,6 +395,11 @@ export class CategoryStore {
       }
     }
     return changed;
+  }
+
+  /** v15：当前颜色版本（颜色刷新/迁移后递增，供界面编进 key 强制重建） */
+  getColorVersion(): number {
+    return this.colorVersion;
   }
 
   /** 是否已经从服务端拿到过分类 */
@@ -517,6 +535,7 @@ export class CategoryStore {
       if (!this.colorCat.has(newName)) {
         this.colorCat.set(newName, catColor);
       }
+      this.colorVersion++;
     }
     await this.persistAll();
   }
@@ -573,6 +592,7 @@ export class CategoryStore {
         if (!this.colorDetail.has(newDetail)) {
           this.colorDetail.set(newDetail, c);
         }
+        this.colorVersion++;
       }
     }
     await this.persistAll();

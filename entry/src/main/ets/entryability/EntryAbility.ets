@@ -45,6 +45,8 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    // v15（area3 M12）：销毁时停掉定时探活，别让 interval 活过 Ability
+    ServerSelector.getInstance().stop();
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
   }
 
@@ -106,9 +108,16 @@ export default class EntryAbility extends UIAbility {
 
   onForeground(): void {
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
+    // v15（area3 M12）：回前台恢复定时探活（start 幂等；
+    // 冷启动时配置可能还没初始化完，那时由 startAutoSync 负责启动）
+    if (SyncConfig.getInstance().isReady()) {
+      ServerSelector.getInstance().start();
+    }
   }
 
   onBackground(): void {
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onBackground');
+    // v15（area3 M12）：切后台停探活，省电也避免后台定时器行为不确定
+    ServerSelector.getInstance().stop();
   }
 }
