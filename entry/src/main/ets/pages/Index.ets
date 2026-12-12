@@ -1651,8 +1651,8 @@ struct Index {
           Text('‹').fontSize(20).fontColor($r('app.color.text_primary'))
         }
         .type(ButtonType.Circle)
-        .width(36).height(36)
-        .backgroundColor($r('app.color.surface_secondary'))
+        .width(40).height(40)
+        .backgroundColor(Color.Transparent) // v16: 图标按钮去圆底
         .margin({ left: 2, right: 2 })
         .opacity(this.searchMode ? 0.35 : 1)
         .attributeModifier(new GlassIcon())
@@ -1687,8 +1687,8 @@ struct Index {
           Text('›').fontSize(20).fontColor($r('app.color.text_primary'))
         }
         .type(ButtonType.Circle)
-        .width(36).height(36)
-        .backgroundColor($r('app.color.surface_secondary'))
+        .width(40).height(40)
+        .backgroundColor(Color.Transparent) // v16: 图标按钮去圆底
         .margin({ left: 2, right: 2 })
         .opacity(this.searchMode ? 0.35 : 1)
         .attributeModifier(new GlassIcon())
@@ -1699,17 +1699,19 @@ struct Index {
           .layoutWeight(1);
       }
       .layoutWeight(1)
-      .height(36)
+      .height(40)
       .alignItems(VerticalAlign.Center)
       .justifyContent(FlexAlign.Start);
 
       // 隐藏金额（原来在结余框内部右上角）
       Button() {
-        Text(this.hideAmount ? '◉' : '◌').fontSize(16).fontColor($r('app.color.text_primary'))
+        Text(this.hideAmount ? '◉' : '◌').fontSize(16)
+          .fontColor(this.hideAmount ? $r('app.color.accent_orange') : $r('app.color.text_primary'))
       }
       .type(ButtonType.Circle)
-      .width(36).height(36)
-      .backgroundColor($r('app.color.surface_secondary'))
+      .width(40).height(40)
+      // v16: 默认透明只留字形；隐藏金额开启时给淡底 + 橙字标明激活态
+      .backgroundColor(this.hideAmount ? $r('app.color.surface_secondary') : Color.Transparent)
       .margin({ left: 2, right: 2 })
       .attributeModifier(new GlassIcon())
       .onClick(() => { this.toggleHideAmount(); });
@@ -1719,8 +1721,9 @@ struct Index {
         this.searchIconView()
       }
       .type(ButtonType.Circle)
-      .width(36).height(36)
-      .backgroundColor($r('app.color.surface_secondary'))
+      .width(40).height(40)
+      // v16: 默认透明只留字形；搜索打开时给淡底标明激活态
+      .backgroundColor(this.searchMode ? $r('app.color.surface_secondary') : Color.Transparent)
       .margin({ left: 2, right: 2 })
       .attributeModifier(new GlassIcon())
       .onClick(() => {
@@ -1735,8 +1738,8 @@ struct Index {
         this.collapseIconView()
       }
       .type(ButtonType.Circle)
-      .width(36).height(36)
-      .backgroundColor($r('app.color.surface_secondary'))
+      .width(40).height(40)
+      .backgroundColor(Color.Transparent) // v16: 图标按钮去圆底
       .margin({ left: 2, right: 2 })
       .attributeModifier(new GlassIcon())
       .onClick(() => {
@@ -1744,7 +1747,7 @@ struct Index {
       });
     }
     .width('100%')
-    .height(36)
+    .height(40)
     .padding({ left: 12, right: 12 })
   }
 
@@ -1868,9 +1871,8 @@ struct Index {
         .width('100%')
         .height(44)
         .fontSize(14)
-        .backgroundColor($r('app.color.card_background'))
-        .borderRadius(24)
-        .border({ width: 1, color: $r('app.color.border_soft') })
+        .backgroundColor($r('app.color.surface_secondary'))
+        .borderRadius(20)
         .padding({ left: 16, right: 16 })
         .onChange((v: string) => {
           this.searchText = v;
@@ -1895,9 +1897,9 @@ struct Index {
           .value($$this.yearValue)
           .font({ size: 12 })
           .fontColor($r('app.color.text_primary'))
-          .backgroundColor($r('app.color.card_background'))
+          .backgroundColor($r('app.color.surface_secondary'))
           .layoutWeight(1)
-          .height(36)
+          .height(40)
           .onSelect((index: number) => { this.onFilterYearSelected(index); });
 
         Blank().width(4);
@@ -1907,9 +1909,9 @@ struct Index {
           .value($$this.monthValue)
           .font({ size: 12 })
           .fontColor($r('app.color.text_primary'))
-          .backgroundColor($r('app.color.card_background'))
+          .backgroundColor($r('app.color.surface_secondary'))
           .layoutWeight(1)
-          .height(36)
+          .height(40)
           .onSelect((index: number) => { this.onFilterMonthSelected(index); });
 
         Blank().width(4);
@@ -1919,9 +1921,9 @@ struct Index {
           .value($$this.dayValue)
           .font({ size: 12 })
           .fontColor($r('app.color.text_primary'))
-          .backgroundColor($r('app.color.card_background'))
+          .backgroundColor($r('app.color.surface_secondary'))
           .layoutWeight(1)
-          .height(36)
+          .height(40)
           .onSelect((index: number) => { this.onFilterDaySelected(index); });
 
         Blank().width(6);
@@ -1931,9 +1933,9 @@ struct Index {
           .value($$this.typeValue)
           .font({ size: 13 })
           .fontColor($r('app.color.text_primary'))
-          .backgroundColor($r('app.color.card_background'))
+          .backgroundColor($r('app.color.surface_secondary'))
           .width(96)
-          .height(36)
+          .height(40)
           .onSelect((index: number) => {
             this.clearDrillDownMarker();
             this.filterType = index === 1 ? 'expense' : (index === 2 ? 'income' : '');
@@ -1947,9 +1949,7 @@ struct Index {
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.accent_orange'))
-          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-          .borderRadius(12)
-          .backgroundColor($r('app.color.card_background'))
+          .padding({ left: 12, right: 12, top: 10, bottom: 10 })
           .onClick(() => { this.clearAllFilters(); });
       }
       .width('100%')
@@ -1972,10 +1972,10 @@ struct Index {
             .margin({ left: 4 });
         }
         .layoutWeight(1)
-        .height(36)
+        .height(40)
         .padding({ left: 12, right: 10 })
-        .backgroundColor($r('app.color.card_background'))
-        .borderRadius(18)
+        .backgroundColor($r('app.color.surface_secondary'))
+        .borderRadius(12)
         .onClick(() => { this.openProjectPicker(); });
 
         Blank().width(8);
@@ -1995,10 +1995,10 @@ struct Index {
             .margin({ left: 4 });
         }
         .layoutWeight(1)
-        .height(36)
+        .height(40)
         .padding({ left: 12, right: 10 })
-        .backgroundColor($r('app.color.card_background'))
-        .borderRadius(18)
+        .backgroundColor($r('app.color.surface_secondary'))
+        .borderRadius(12)
         .onClick(() => { this.openDetailPicker(); });
       }
       .width('100%')
@@ -2573,11 +2573,11 @@ struct Index {
       }
       .width(RECORD_CARD_ICON_SIZE)
       .height(RECORD_CARD_ICON_SIZE)
-      .borderRadius(RECORD_CARD_ICON_SIZE / 2)
+      // v16: 图标底由圆形描边改为柔和圆角方块，去描边（Jackie：背景圆圈多此一举）
+      .borderRadius(12)
       .backgroundColor(record.type === 'expense' ?
         $r('app.color.category_bg_expense') :
         $r('app.color.category_bg_income'))
-      .border({ width: 1, color: $r('app.color.border_soft') })
       .margin({ right: 12 });
 
       Column() {

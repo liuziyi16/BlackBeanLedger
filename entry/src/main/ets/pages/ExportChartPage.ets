@@ -2,7 +2,7 @@ import { router, promptAction, componentSnapshot } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { Record } from '../model/RecordModel';
 import { RecordDatabase } from '../database/RecordDatabase';
-import { getCategoriesByType, CategoryItem } from '../constants/CategoryConstants';
+import { getCategoriesByType, CategoryItem, categoryLabel } from '../constants/CategoryConstants';
 import { image } from '@kit.ImageKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { GlassGhost, GlassIcon } from '../styles/GlassButton';
@@ -253,7 +253,7 @@ struct ExportChartPage {
           Text('←').fontSize(22).fontColor($r('app.color.text_primary'));
         }
         .type(ButtonType.Circle)
-        .backgroundColor($r('app.color.surface_secondary'))
+        .backgroundColor(Color.Transparent) // v16: 图标按钮去圆底
         .width(40).height(40)
         .attributeModifier(new GlassIcon())
         .onClick(() => {
@@ -375,7 +375,8 @@ struct ExportChartPage {
                     .fontSize(18)
                     .margin({ right: 6 });
 
-                  Text(item.name)
+                  // v16: 左侧已有独立图标，名称用去 emoji 短名，避免图标出现两次
+                  Text(categoryLabel(item.name))
                     .fontSize(14)
                     .fontColor($r('app.color.text_primary'))
                     .layoutWeight(1);
