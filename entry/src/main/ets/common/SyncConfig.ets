@@ -39,6 +39,10 @@ export class SyncConfig {
   private static readonly K_LAST_AT: string = 'last_sync_at';
   private static readonly K_LAST_MSG: string = 'last_sync_msg';
   private static readonly K_REV: string = 'last_rev';
+  /** v13：rev 按服务器 uid 分开存（键 last_rev_<uid>），不再用全局单键 */
+  private static readonly K_REV_PREFIX: string = 'last_rev_';
+  /** v13：上次成功同步时服务端内容指纹（uuid -> hash），冲突三方比对基准 */
+  private static readonly K_BASELINE: string = 'sync_baseline';
   private static readonly K_SERVERS: string = 'servers';
   private static readonly K_ACTIVE_INDEX: string = 'active_index';
 
@@ -173,6 +177,12 @@ export class SyncConfig {
   getApiKey(): string {
     const s: ServerEntry | null = this.getActiveServer();
     return s !== null ? s.key : '';
+  }
+
+  /** 当前实际使用服务器的 uid（rev 按它分开记账，避免记错服务器） */
+  getActiveUid(): string {
+    const s: ServerEntry | null = this.getActiveServer();
+    return s !== null ? s.uid : '';
   }
 
   getServers(): ServerEntry[] {
@@ -312,7 +322,7 @@ export class SyncConfig {
     return (await this.store.get(SyncConfig.K_LAST_MSG, '')) as string;
   }
 
-  /** 上次同步时服务端的版本号，用于轮询判重 */
+  /** 上次同步时服务端的版本号，用于轮询判重（旧全局键，仅兼容保留） */
   async getLastRev(): Promise<string> {
     if (!this.store) {
       return '';
@@ -325,6 +335,70 @@ export class SyncConfig {
       return;
     }
     await this.store.put(SyncConfig.K_REV, rev);
+    await this.store.flush();
+  }
+
+  /**
+   * v13：某台服务器上次已消费的 rev。
+   * 多台服务器（局域网/公网指向同一后端）各自记账，
+   * 在一台上问到的 rev 不再写到另一台头上。
+   * 升级后首次读不到返回空串，轮询会多同步一次，无害。
+   */
+  async getLastRevFor(uid: string): Promise<string> {
+    if (!this.store || uid.length === 0) {
+      return '';
+    }
+    return await this.store.get(SyncConfig.K_REV_PREFIX + uid, '') as string;
+  }
+
+  async setLastRevFor(uid: string, rev: string): Promise<void> {
+    if (!this.store || uid.length === 0) {
+      return;
+    }
+    await this.store.put(SyncConfig.K_REV_PREFIX + uid, rev);
+    await this.store.flush();
+  }
+
+  /**
+   * v13 冲突基准：上次同步结束时服务端每条记录的内容指纹。
+   * 下次同步时拿它和当前远端、本地 dirty 三方比对，
+   * 判断是只有本地改了、只有远端改了、还是两边都改了（冲突）。
+   * 存 preferences，不改数据库结构。读不到/损坏返回空 Map，
+   * 调用方退回 updated_at 与上次同步时间比对。
+   */
+  async getSyncBaseline(): Promise<Map<string, string>> {
+    const out: Map<string, string> = new Map<string, string>();
+    if (!this.store) {
+      return out;
+    }
+    try {
+      const raw: string = (await this.store.get(SyncConfig.K_BASELINE, '')) as string;
+      if (raw.length === 0) {
+        return out;
+      }
+      const obj: Record<string, string> = JSON.parse(raw) as Record<string, string>;
+      const keys: string[] = Object.keys(obj);
+      for (const k of keys) {
+        const v: string = obj[k];
+        if (k.length > 0 && v !== undefined && v !== null && v.length > 0) {
+          out.set(k, v);
+        }
+      }
+    } catch (e) {
+      return new Map<string, string>();
+    }
+    return out;
+  }
+
+  async setSyncBaseline(baseline: Map<string, string>): Promise<void> {
+    if (!this.store) {
+      return;
+    }
+    const obj: Record<string, string> = {};
+    baseline.forEach((v: string, k: string) => {
+      obj[k] = v;
+    });
+    await this.store.put(SyncConfig.K_BASELINE, JSON.stringify(obj));
     await this.store.flush();
   }
 

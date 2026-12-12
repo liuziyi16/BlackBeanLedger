@@ -300,14 +300,23 @@ export class NocoClient {
       }
       const resp: http.HttpResponse = await req.request(url, options);
       const text: string = resp.result as string;
-      if (resp.responseCode !== 200) {
-        // 尽量把服务端的 error 抛出来，便于界面提示
+      if (resp.responseCode < 200 || resp.responseCode >= 300) {
+        // 尽量把服务端的 error 抛出来，便于界面提示。
+        // v13：只包 JSON.parse，旧写法把自己抛的带原因异常又 catch 掉，
+        // 服务端中文错误永远到不了界面，只剩「HTTP 400」。
+        let serverError: string = '';
         try {
           const err: ErrorBody = JSON.parse(text) as ErrorBody;
-          throw new Error(`HTTP ${resp.responseCode}: ${err.error}`);
+          if (err.error !== undefined && err.error !== null) {
+            serverError = err.error;
+          }
         } catch (e) {
-          throw new Error(`HTTP ${resp.responseCode}`);
+          serverError = '';
         }
+        if (serverError.length > 0) {
+          throw new Error(`HTTP ${resp.responseCode}: ${serverError}`);
+        }
+        throw new Error(`HTTP ${resp.responseCode}`);
       }
       return text;
     } finally {

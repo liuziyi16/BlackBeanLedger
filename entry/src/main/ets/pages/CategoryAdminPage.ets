@@ -3,6 +3,7 @@ import {
   NocoClient, AdminProject, AdminDetail, AdminTreeResult, AdminOpResult
 } from '../common/NocoClient';
 import { CategoryStore } from '../common/CategoryStore';
+import { RecordDatabase } from '../database/RecordDatabase';
 import { SyncConfig } from '../common/SyncConfig';
 import { SyncService } from '../common/SyncService';
 import { TabSwitcher } from '../components/TabSwitcher';
@@ -430,6 +431,37 @@ export struct CategoryAdminContent {
     return out;
   }
 
+  /**
+   * 重名校验用的别名键：只留汉字与字母数字（与 CategoryStore 的对齐口径一致）。
+   * 「🛒购物日用」与「购物日用」别名相同，筛选/排序对齐时永远命中第一个，
+   * 必须当重名挡住，不能只比精确字符串。
+   */
+  private aliasKeyOf(name: string): string {
+    let out: string = '';
+    for (let i = 0; i < name.length; i++) {
+      const ch: string = name.charAt(i);
+      const code: number = name.charCodeAt(i);
+      const isDigit: boolean = code >= 48 && code <= 57;
+      const isUpper: boolean = code >= 65 && code <= 90;
+      const isLower: boolean = code >= 97 && code <= 122;
+      const isCjk: boolean = code >= 0x4e00 && code <= 0x9fa5;
+      if (isDigit || isUpper || isLower || isCjk) {
+        out += ch;
+      }
+    }
+    return out.toLowerCase();
+  }
+
+  /** 两个名字是否算重名：精确相同，或别名键相同（别名为空时只比精确） */
+  private isSameName(a: string, b: string): boolean {
+    if (a.trim().toLowerCase() === b.trim().toLowerCase()) {
+      return true;
+    }
+    const ka: string = this.aliasKeyOf(a);
+    const kb: string = this.aliasKeyOf(b);
+    return ka.length > 0 && ka === kb;
+  }
+
   /** 按名字顺序表重排字符串数组 */
   private sortNames(names: string[], order: string[]): string[] {
     if (order.length === 0) {
@@ -753,7 +785,7 @@ export struct CategoryAdminContent {
   private editDetail(d: AdminDetail, p: AdminProject): void {
     this.editingId = d.id;
     this.openForm(AdminFormMode.EditDetail, d.name, p.flag, p.name, (): void => {
-      this.askDeleteDetail(d);
+      this.askDeleteDetail(d, p);
     });
   }
 
@@ -781,13 +813,14 @@ export struct CategoryAdminContent {
       done?.(false);
       return;
     }
-    // 本地重名校验（发请求前，大小写不敏感；编辑时排除自己）：
+    // 本地重名校验（发请求前；编辑时排除自己）：
+    // 按别名键比对 —— 「🛒购物日用」与「购物日用」算重名，
+    // 否则筛选/排序对齐永远命中第一个，记录按名存更是两堆。
     // 与服务端返回的明细重名错误用同一个确认弹窗展示，避免 toast 一闪而过。
-    const dupName: string = name.trim().toLowerCase();
     if (mode === AdminFormMode.CreateProject || mode === AdminFormMode.EditProject) {
       for (const p of this.allProjects) {
-        if (p.id !== this.editingId && p.name.trim().toLowerCase() === dupName) {
-          this.openConfirm('保存失败', `已存在同名项目「${name.trim()}」`, '知道了', (): void => {
+        if (p.id !== this.editingId && this.isSameName(p.name, name)) {
+          this.openConfirm('保存失败', `已存在同名项目「${p.name}」`, '知道了', (): void => {
           });
           done?.(false);
           return;
@@ -805,8 +838,8 @@ export struct CategoryAdminContent {
           return;
         }
         for (const d of target.details) {
-          if (d.id !== this.editingId && d.name.trim().toLowerCase() === dupName) {
-            this.openConfirm('保存失败', `项目「${target.name}」下已有明细「${name.trim()}」`, '知道了', (): void => {
+          if (d.id !== this.editingId && this.isSameName(d.name, name)) {
+            this.openConfirm('保存失败', `项目「${target.name}」下已有明细「${d.name}」`, '知道了', (): void => {
             });
             done?.(false);
             return;
@@ -819,6 +852,33 @@ export struct CategoryAdminContent {
       this.toast('未配置同步服务器，请先到「设置 → 数据同步」填写');
       done?.(false);
       return;
+    }
+    // 编辑前先记下旧值：服务端改名成功后，本地历史记录要跟随改名（见 followRename）
+    let oldProjectName: string = '';
+    let oldProjectFlag: string = '';
+    let oldDetailName: string = '';
+    let oldDetailProject: string = '';
+    if (mode === AdminFormMode.EditProject) {
+      for (const p of this.allProjects) {
+        if (p.id === this.editingId) {
+          oldProjectName = p.name;
+          oldProjectFlag = p.flag;
+          break;
+        }
+      }
+    } else if (mode === AdminFormMode.EditDetail) {
+      for (const p of this.allProjects) {
+        for (const d of p.details) {
+          if (d.id === this.editingId) {
+            oldDetailName = d.name;
+            oldDetailProject = p.name;
+            break;
+          }
+        }
+        if (oldDetailName.length > 0) {
+          break;
+        }
+      }
     }
     this.busy = true;
     // 保证 done 只通知一次：成功后立即关弹窗，后台刷新失败也不能再回头改表单态
@@ -859,9 +919,26 @@ export struct CategoryAdminContent {
         notified = true;
         return;
       }
-      // 服务端已确认成功：先提示、立即关弹窗，不让本地刷新阻塞用户
-      const tip: string = (mode === AdminFormMode.EditProject || mode === AdminFormMode.EditDetail) ?
+      // 服务端已确认成功：本地历史记录跟随改名/换项目/改收支，并标脏待推送，
+      // 否则新旧分类并存、按新名筛选筛不到，编辑旧记录还会把旧名推回服务端复活
+      let followed: number = 0;
+      let followFailed: boolean = false;
+      try {
+        followed = await this.followRename(mode, name, flag, project,
+          oldProjectName, oldProjectFlag, oldDetailName, oldDetailProject);
+      } catch (e) {
+        followFailed = true;
+        console.error(`分类改名本地跟随失败: ${JSON.stringify(e)}`);
+      }
+      // 先提示、立即关弹窗，不让本地刷新阻塞用户
+      let tip: string = (mode === AdminFormMode.EditProject || mode === AdminFormMode.EditDetail) ?
         '已保存' : '已添加';
+      if (followed > 0) {
+        tip = `${tip}，${followed} 条历史记录已跟随更新`;
+      }
+      if (followFailed) {
+        tip = `${tip}（本地记录跟随更新失败，请同步后核对）`;
+      }
       this.toast(tip);
       notified = true;
       done?.(true);
@@ -878,13 +955,61 @@ export struct CategoryAdminContent {
     }
   }
 
-  private askDeleteProject(p: AdminProject): void {
+  /**
+   * 服务端改名/换项目/改收支成功后，本地跟随：
+   * 1) 历史记录的 category/detail/type 跟随更新并标 dirty，下次同步把新名推上去；
+   * 2) CategoryStore 里的顺序表/缓存旧名迁移（改名不掉排序位置）。
+   * 返回跟随更新的记录条数。新建模式无事可做，返回 0。
+   */
+  private async followRename(mode: AdminFormMode, name: string, flag: string, project: string,
+    oldProjectName: string, oldProjectFlag: string,
+    oldDetailName: string, oldDetailProject: string): Promise<number> {
+    const db: RecordDatabase = RecordDatabase.getInstance();
+    let rows: number = 0;
+    if (mode === AdminFormMode.EditProject && oldProjectName.length > 0) {
+      if (name !== oldProjectName) {
+        rows += await db.renameCategoryInRecords(oldProjectName, name);
+        await this.categoryStore.renameProjectCache(oldProjectName, name);
+      }
+      if (flag !== oldProjectFlag && (flag === '收入' || flag === '支出')) {
+        // 项目改收支：该项目下记录的 type 跟随（明细名保留，不删用户数据）
+        rows += await db.changeCategoryTypeInRecords(name, flag === '收入' ? 'income' : 'expense');
+      }
+    } else if (mode === AdminFormMode.EditDetail && oldDetailName.length > 0 &&
+      oldDetailProject.length > 0) {
+      const newProject: string = project.length > 0 ? project : oldDetailProject;
+      if (name !== oldDetailName || newProject !== oldDetailProject) {
+        rows += await db.renameDetailInRecords(oldDetailProject, oldDetailName, newProject, name);
+        await this.categoryStore.renameDetailCache(oldDetailProject, oldDetailName, newProject, name);
+      }
+    }
+    return rows;
+  }
+
+  private async askDeleteProject(p: AdminProject): Promise<void> {
     const n: number = p.details.length;
+    // 删除前先数本地有多少条记录在用这个项目名，确认时说清楚影响范围。
+    // 产品选择（最不破坏数据）：记录不删除、不改写，保留原项目名，
+    // 仍能在明细里查看、按原名筛选、计入统计；只是记账页下拉里不再有这个项目。
+    let recordCount: number = 0;
+    try {
+      recordCount = await RecordDatabase.getInstance().countRecordsByCategory(p.name);
+    } catch (e) {
+      recordCount = 0;
+    }
+    const recordNote: string = recordCount > 0 ?
+      `有 ${recordCount} 条历史记录使用该项目名，记录不会被删除，会保留原项目名，仍可查看和筛选。` : '';
     if (n > 0) {
       this.openConfirm('删除项目',
-        `该项目下有 ${n} 个明细，将一并删除。历史记账记录不会被删除，但会失去这个项目名。`,
+        `该项目下有 ${n} 个明细，将一并删除。${recordNote}`,
         '确认删除', (): void => {
           this.doDeleteProject(p.id, true);
+        });
+    } else if (recordCount > 0) {
+      this.openConfirm('删除项目',
+        `确认删除项目「${p.name}」？${recordNote}`,
+        '确认删除', (): void => {
+          this.doDeleteProject(p.id, false);
         });
     } else {
       this.openConfirm('删除项目', `确认删除项目「${p.name}」？`, '确认删除', (): void => {
@@ -928,8 +1053,19 @@ export struct CategoryAdminContent {
     }
   }
 
-  private askDeleteDetail(d: AdminDetail): void {
-    this.openConfirm('删除明细', `确认删除明细「${d.name}」？`, '确认删除', (): void => {
+  private async askDeleteDetail(d: AdminDetail, p: AdminProject): Promise<void> {
+    // 同项目删除：记录保留原明细名，不删除、不改写；先数清本地影响条数再确认
+    let recordCount: number = 0;
+    try {
+      recordCount = await RecordDatabase.getInstance()
+        .countRecordsByCategoryDetail(p.name, d.name);
+    } catch (e) {
+      recordCount = 0;
+    }
+    const message: string = recordCount > 0 ?
+      `确认删除明细「${d.name}」？有 ${recordCount} 条历史记录使用了该明细，记录不会被删除，会保留原明细名。` :
+      `确认删除明细「${d.name}」？`;
+    this.openConfirm('删除明细', message, '确认删除', (): void => {
       this.doDeleteDetail(d.id, false);
     });
   }
@@ -1230,7 +1366,7 @@ export struct CategoryAdminContent {
             .onClick(() => { this.editDetail(d, p); });
           Stack() { this.deleteIconView(); }
             .width(40).height(40)
-            .onClick(() => { this.askDeleteDetail(d); });
+            .onClick(() => { this.askDeleteDetail(d, p); });
         }
         .width('100%')
         .height(DETAIL_CARD_HEIGHT)

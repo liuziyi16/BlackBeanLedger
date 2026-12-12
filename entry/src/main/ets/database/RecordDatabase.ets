@@ -193,9 +193,17 @@ export class RecordDatabase {
       new relationalStore.RdbPredicates(TABLE_NAME);
     predicates.equalTo('id', id);
     try {
-      await this.rdbStore.update(valueBucket, predicates);
+      const rows: number = await this.rdbStore.update(valueBucket, predicates);
+      if (rows <= 0) {
+        // 记录已被删除（同步拉取 / 另一入口）：不能报假成功，修改没有落到任何记录上
+        throw new Error('记录已不存在');
+      }
       console.info(`RecordDatabase: 更新记录成功, id=${id}`);
     } catch (err) {
+      const e = err as Error;
+      if (e.message === '记录已不存在') {
+        throw new Error('记录已不存在');
+      }
       console.error(`RecordDatabase: 更新记录失败, ${JSON.stringify(err)}`);
       throw new Error('更新记录失败');
     }
@@ -235,34 +243,146 @@ export class RecordDatabase {
   }
 
   /**
-   * 删除记录：本地立即删，同时在待删表里记一笔，
-   * 等下次同步时通知服务端删除（远端没有过的记录不用记）。
+   * 删除记录：本地立即删，同时在待删表里记一笔墓碑，
+   * 等下次同步时通知服务端删除。
+   *
+   * v13：只要有 client_uuid 就写墓碑，不再要求 remote_id>0。
+   * 新记录推送超时但服务端其实已落库时，本地 remote_id 还是 0，
+   * 旧逻辑不写墓碑，下一轮拉取会把已删记录复活。服务端按 uuid
+   * 幂等删除，从没落库的回 noop，墓碑照样能清掉。
+   * 墓碑写失败（非重复）时中止删除并抛错，避免本地删了、
+   * 服务端永远不知道的孤儿。
    */
   async deleteRecord(id: number): Promise<void> {
     if (!this.rdbStore) {
       throw new Error('数据库未初始化');
     }
     const target: Record | null = await this.getRecordById(id);
-    if (target && target.remoteId !== undefined && target.remoteId !== null && target.remoteId > 0) {
-      const bucket: relationalStore.ValuesBucket = {
-        'client_uuid': target.clientUuid !== undefined ? target.clientUuid : '',
-        'remote_id': target.remoteId
-      };
-      try {
-        await this.rdbStore.insert(DEL_TABLE, bucket);
-      } catch (e) {
-        // 已有同 uuid 的待删项，忽略
+    if (target) {
+      const uuid: string = target.clientUuid !== undefined && target.clientUuid !== null ?
+        target.clientUuid : '';
+      const rid: number = target.remoteId !== undefined && target.remoteId !== null ?
+        target.remoteId : 0;
+      if (uuid.length > 0 || rid > 0) {
+        await this.addPendingDelete(uuid, rid);
       }
     }
     const predicates: relationalStore.RdbPredicates =
       new relationalStore.RdbPredicates(TABLE_NAME);
     predicates.equalTo('id', id);
     try {
-      await this.rdbStore.delete(predicates);
+      const rows: number = await this.rdbStore.delete(predicates);
+      if (rows <= 0) {
+        // 记录已经不在了：如实告知，而不是报「删除成功」
+        throw new Error('记录已不存在');
+      }
       console.info(`RecordDatabase: 删除记录成功, id=${id}`);
     } catch (err) {
+      const e = err as Error;
+      if (e.message === '记录已不存在') {
+        throw new Error('记录已不存在');
+      }
       console.error(`RecordDatabase: 删除记录失败, ${JSON.stringify(err)}`);
       throw new Error('删除记录失败');
+    }
+  }
+
+  // ---------- 分类维护跟随更新 ----------
+  // 记录以名字字符串存分类/明细。分类页改名/换项目/改收支后，
+  // 本地历史记录必须跟随改名并标 dirty，否则新旧两堆、筛选筛不到，
+  // 且编辑旧记录同步时旧名还会被推回服务端「复活」。
+
+  /** 项目改名：本地记录的 category 跟随，并标脏待推送。返回受影响条数 */
+  async renameCategoryInRecords(oldName: string, newName: string): Promise<number> {
+    if (!this.rdbStore || oldName.length === 0 || newName.length === 0 || oldName === newName) {
+      return 0;
+    }
+    const bucket: relationalStore.ValuesBucket = { 'category': newName, 'dirty': 1 };
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(TABLE_NAME);
+    predicates.equalTo('category', oldName);
+    const rows: number = await this.rdbStore.update(bucket, predicates);
+    console.info(`RecordDatabase: 项目改名跟随 ${oldName} -> ${newName}, ${rows} 条`);
+    return rows;
+  }
+
+  /** 项目改收支：该项目下 type 不一致的记录跟随，并标脏。返回受影响条数 */
+  async changeCategoryTypeInRecords(category: string, newType: 'income' | 'expense'): Promise<number> {
+    if (!this.rdbStore || category.length === 0) {
+      return 0;
+    }
+    const bucket: relationalStore.ValuesBucket = { 'type': newType, 'dirty': 1 };
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(TABLE_NAME);
+    predicates.equalTo('category', category);
+    predicates.notEqualTo('type', newType);
+    const rows: number = await this.rdbStore.update(bucket, predicates);
+    console.info(`RecordDatabase: 项目改收支跟随 ${category} -> ${newType}, ${rows} 条`);
+    return rows;
+  }
+
+  /**
+   * 明细改名 / 换项目：匹配「旧项目 + 旧明细」的记录跟随到新组合，并标脏。
+   * 同名明细挂在别的项目下不受影响（明细唯一性是项目+明细组合）。
+   * 返回受影响条数。
+   */
+  async renameDetailInRecords(oldProject: string, oldDetail: string,
+    newProject: string, newDetail: string): Promise<number> {
+    if (!this.rdbStore || oldProject.length === 0 || oldDetail.length === 0 ||
+      newProject.length === 0 || newDetail.length === 0) {
+      return 0;
+    }
+    if (oldProject === newProject && oldDetail === newDetail) {
+      return 0;
+    }
+    const bucket: relationalStore.ValuesBucket = {
+      'category': newProject,
+      'detail': newDetail,
+      'dirty': 1
+    };
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(TABLE_NAME);
+    predicates.equalTo('category', oldProject);
+    predicates.equalTo('detail', oldDetail);
+    const rows: number = await this.rdbStore.update(bucket, predicates);
+    console.info(`RecordDatabase: 明细跟随 ${oldProject}/${oldDetail} -> ${newProject}/${newDetail}, ${rows} 条`);
+    return rows;
+  }
+
+  /** 使用某项目名的本地记录条数（删除项目前提示影响范围） */
+  async countRecordsByCategory(category: string): Promise<number> {
+    if (!this.rdbStore || category.length === 0) {
+      return 0;
+    }
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(TABLE_NAME);
+    predicates.equalTo('category', category);
+    const set: relationalStore.ResultSet =
+      await this.rdbStore.query(predicates, ['id']);
+    try {
+      const n: number = set.rowCount;
+      return n > 0 ? n : 0;
+    } finally {
+      set.close();
+    }
+  }
+
+  /** 使用某「项目 + 明细」组合的本地记录条数（删除明细前提示影响范围） */
+  async countRecordsByCategoryDetail(category: string, detail: string): Promise<number> {
+    if (!this.rdbStore || category.length === 0 || detail.length === 0) {
+      return 0;
+    }
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(TABLE_NAME);
+    predicates.equalTo('category', category);
+    predicates.equalTo('detail', detail);
+    const set: relationalStore.ResultSet =
+      await this.rdbStore.query(predicates, ['id']);
+    try {
+      const n: number = set.rowCount;
+      return n > 0 ? n : 0;
+    } finally {
+      set.close();
     }
   }
 
@@ -378,6 +498,43 @@ export class RecordDatabase {
     await this.rdbStore.delete(predicates);
   }
 
+  /**
+   * 写一条待删墓碑（已存在同 uuid 时更新 remote_id，不重复）。
+   * 写失败抛错，调用方据此中止本地删除，避免孤儿。
+   */
+  async addPendingDelete(uuid: string, remoteId: number): Promise<void> {
+    if (!this.rdbStore) {
+      throw new Error('数据库未初始化');
+    }
+    if (uuid.length === 0 && remoteId <= 0) {
+      return;
+    }
+    const existing: PendingDelete[] = await this.getPendingDeletes();
+    for (const p of existing) {
+      if (p.clientUuid === uuid && uuid.length > 0) {
+        if (remoteId > 0 && p.remoteId !== remoteId) {
+          const bucket: relationalStore.ValuesBucket = { 'remote_id': remoteId };
+          const predicates: relationalStore.RdbPredicates =
+            new relationalStore.RdbPredicates(DEL_TABLE);
+          predicates.equalTo('client_uuid', uuid);
+          await this.rdbStore.update(bucket, predicates);
+        }
+        return;
+      }
+    }
+    const bucket: relationalStore.ValuesBucket = {
+      'client_uuid': uuid,
+      'remote_id': remoteId
+    };
+    await this.rdbStore.insert(DEL_TABLE, bucket);
+  }
+
+  /** 待删墓碑条数（轮询判断本地是否有未推送变更） */
+  async countPendingDeletes(): Promise<number> {
+    const all: PendingDelete[] = await this.getPendingDeletes();
+    return all.length;
+  }
+
   /** 推送成功：写回 remote_id 并清脏标记 */
   async markSynced(localId: number, remoteId: number): Promise<void> {
     if (!this.rdbStore) {
@@ -391,11 +548,67 @@ export class RecordDatabase {
   }
 
   /**
+   * 推送成功后有条件清脏（v13 修同步途中编辑被清脏丢失）：
+   * 只有当前本地内容与推送快照完全一致时才清 dirty；
+   * 推送期间用户又改过这条，则只回写 remote_id、保留 dirty，
+   * 新编辑下一轮继续推送，不会被服务端旧值覆盖。
+   * @returns true 表示已清脏；false 表示内容已变、仍待推送
+   */
+  async markSyncedIfUnchanged(localId: number, remoteId: number,
+    snapshot: Record): Promise<boolean> {
+    if (!this.rdbStore) {
+      return false;
+    }
+    const current: Record | null = await this.getRecordById(localId);
+    if (current === null) {
+      return false;
+    }
+    const unchanged: boolean =
+      Math.round(current.amount * 100) === Math.round(snapshot.amount * 100) &&
+      current.type === snapshot.type &&
+      current.category === snapshot.category &&
+      (current.detail !== undefined && current.detail !== null ? current.detail : '') ===
+        (snapshot.detail !== undefined && snapshot.detail !== null ? snapshot.detail : '') &&
+      (current.note !== undefined && current.note !== null ? current.note : '') ===
+        (snapshot.note !== undefined && snapshot.note !== null ? snapshot.note : '') &&
+      current.date === snapshot.date;
+    const bucket: relationalStore.ValuesBucket = unchanged ?
+      { 'remote_id': remoteId, 'dirty': 0 } : { 'remote_id': remoteId };
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(TABLE_NAME);
+    predicates.equalTo('id', localId);
+    await this.rdbStore.update(bucket, predicates);
+    return unchanged;
+  }
+
+  /**
+   * 远端删除对账用：仅当记录此刻仍是干净的已同步记录时才删本地行。
+   * 拉取期间用户刚编辑过（dirty=1）的记录绝不删。
+   * @returns true 表示已删除
+   */
+  async deleteSyncedIfClean(localId: number): Promise<boolean> {
+    if (!this.rdbStore) {
+      return false;
+    }
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(TABLE_NAME);
+    predicates.equalTo('id', localId);
+    predicates.equalTo('dirty', 0);
+    const rows: number = await this.rdbStore.delete(predicates);
+    return rows > 0;
+  }
+
+  /**
    * 从服务端拉下来的记录写入本地。
-   * 策略：本地 dirty=1 的记录不覆盖（本地优先，避免用户刚记的被冲掉）。
+   * 策略：本地 dirty=1 的记录不覆盖（本地优先，避免用户刚记的被冲掉）；
+   * force=true 仅用于冲突处理——本地版本已另存为冲突副本，
+   * 原记录接受远端版本。
+   * 匹配顺序 v13 改为 client_uuid 优先、remote_id 辅助，
+   * 并在本地 uuid 为空或 srv- 假 uuid 时回写服务端真 uuid。
    * @returns 'inserted' | 'updated' | 'skipped'
    */
-  async upsertFromRemote(uuid: string, remoteId: number, payload: InsertRecord): Promise<string> {
+  async upsertFromRemote(uuid: string, remoteId: number, payload: InsertRecord,
+    force?: boolean): Promise<string> {
     if (!this.rdbStore) {
       return 'skipped';
     }
@@ -404,17 +617,32 @@ export class RecordDatabase {
       return 'skipped';
     }
     let local: Record | null = null;
-    if (remoteId > 0) {
-      local = await this.getRecordByRemoteId(remoteId);
-    }
-    if (local === null && uuid.length > 0) {
+    if (uuid.length > 0) {
       local = await this.getRecordByUuid(uuid);
     }
+    if (local === null && remoteId > 0) {
+      local = await this.getRecordByRemoteId(remoteId);
+    }
     if (local) {
-      if (local.dirty === true) {
+      if (local.dirty === true && force !== true) {
         return 'skipped';
       }
-      const bucket: relationalStore.ValuesBucket = {
+      const localUuid: string = local.clientUuid !== undefined && local.clientUuid !== null ?
+        local.clientUuid : '';
+      const writeUuid: boolean = uuid.length > 0 &&
+        (localUuid.length === 0 || localUuid.startsWith('srv-'));
+      const bucket: relationalStore.ValuesBucket = writeUuid ? {
+        'amount': payload.amount,
+        'type': payload.type,
+        'category': payload.category,
+        'note': payload.note,
+        'detail': payload.detail,
+        'date': payload.date,
+        'timestamp': payload.timestamp,
+        'client_uuid': uuid,
+        'remote_id': remoteId,
+        'dirty': 0
+      } : {
         'amount': payload.amount,
         'type': payload.type,
         'category': payload.category,

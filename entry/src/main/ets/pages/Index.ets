@@ -915,8 +915,8 @@ struct Index {
       TabContent() {
         StatsContent({
           activeTab: this.currentTabIndex,
-          onDrillDown: (period: string, category: string): void => {
-            this.handleDrillDown(period, category);
+          onDrillDown: (period: string, category: string, type: string): void => {
+            this.handleDrillDown(period, category, type);
           }
         })
       }
@@ -1420,7 +1420,7 @@ struct Index {
       // 统计下钻条件提示（可单独清除，也可点「重置」全部清空）
       if (this.filterCategory.length > 0) {
         Row() {
-          Text(`🔍 统计下钻：${this.filterCategoryLabel}`)
+          Text(`🔍 统计下钻：${this.drillDownLabel()}`)
             .fontSize(13)
             .fontColor($r('app.color.accent_orange'))
             .maxLines(1)
@@ -1508,6 +1508,7 @@ struct Index {
           .width(96)
           .height(36)
           .onSelect((index: number) => {
+            this.clearDrillDownMarker();
             this.filterType = index === 1 ? 'expense' : (index === 2 ? 'income' : '');
             this.typeValue = index === 1 ? '仅支出' : (index === 2 ? '仅收入' : '全部收支');
             this.applyFilter();
@@ -1635,6 +1636,13 @@ struct Index {
         set.add(r.category);
       }
     }
+    // 已选项目（含统计下钻带入的分类）必须始终留在选项里，
+    // 否则项目筛选框打开时看不到勾选，条件就像没带进来。
+    for (const p of this.filterProjects) {
+      if (p.length > 0) {
+        set.add(p);
+      }
+    }
     this.projectOptions = Array.from(set).sort((a: string, b: string): number => a.localeCompare(b, 'zh-CN'));
   }
 
@@ -1737,6 +1745,11 @@ struct Index {
   /** 项目选择确认：更新选中项 → 联动重算明细选项 → 过滤 */
   private onProjectsConfirmed(values: string[]): void {
     this.filterProjects = values.slice();
+    // 用户在项目筛选框里改了选择后，旧下钻标记不再代表当前条件：
+    // 只有仍恰好单选下钻分类时才保留提示，避免隐藏的 filterCategory 继续叠加筛选。
+    if (!(values.length === 1 && values[0] === this.filterCategory)) {
+      this.clearDrillDownMarker();
+    }
     this.rebuildDetailOptions();
     this.updateFilterSummaries();
     this.applyFilter();
@@ -1851,6 +1864,7 @@ struct Index {
   }
 
   private onFilterYearSelected(index: number): void {
+    this.clearDrillDownMarker();
     this.filterYear = index >= 0 && index < this.yearKeys.length ? this.yearKeys[index] : '';
     // 改年份 → 月份、日期联动清空
     this.filterMonth = '';
@@ -1861,6 +1875,7 @@ struct Index {
   }
 
   private onFilterMonthSelected(index: number): void {
+    this.clearDrillDownMarker();
     this.filterMonth = index >= 0 && index < this.monthKeys.length ? this.monthKeys[index] : '';
     // 改月份 → 日期联动清空
     this.filterDay = '';
@@ -1870,15 +1885,48 @@ struct Index {
   }
 
   private onFilterDaySelected(index: number): void {
+    this.clearDrillDownMarker();
     this.filterDay = index >= 0 && index < this.dayKeys.length ? this.dayKeys[index] : '';
     this.syncDatePrefix();
     this.applyFilter();
   }
 
-  /** 统计页下钻：带周期 + 分类条件切到明细页并筛选 */
-  private handleDrillDown(period: string, category: string): void {
+  /** 统计下钻提示文案：周期 · 分类 · 收支类型，与筛选框里的实际条件一致 */
+  private drillDownLabel(): string {
+    const parts: string[] = [];
+    if (this.filterDatePrefix.length === 4) {
+      parts.push(`${this.filterDatePrefix}年`);
+    } else if (this.filterDatePrefix.length === 7) {
+      parts.push(`${this.filterDatePrefix.substring(0, 4)}年${parseInt(this.filterDatePrefix.substring(5, 7))}月`);
+    } else if (this.filterDatePrefix.length === 10) {
+      parts.push(`${this.filterDatePrefix.substring(0, 4)}年${parseInt(this.filterDatePrefix.substring(5, 7))}月${parseInt(this.filterDatePrefix.substring(8, 10))}日`);
+    }
+    parts.push(categoryLabel(this.filterCategory));
+    if (this.filterType === 'expense') {
+      parts.push('仅支出');
+    } else if (this.filterType === 'income') {
+      parts.push('仅收入');
+    }
+    return parts.join(' · ');
+  }
+
+  /** 只清下钻标记（提示条 + 独立分类条件），不碰筛选框里用户当前的选择 */
+  private clearDrillDownMarker(): void {
+    this.filterCategory = '';
+    this.filterCategoryLabel = '';
+  }
+
+  /** 统计页下钻：带周期 + 分类 + 收支类型切到明细页，并落进对应筛选框 */
+  private handleDrillDown(period: string, category: string, type: string): void {
+    // 取消尚未生效的搜索防抖，避免它在下钻后又触发一次旧搜索过滤
+    if (this.searchTimer >= 0) {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = -1;
+    }
     this.searchMode = true;
     this.searchText = '';
+    this.appliedSearchText = '';
+    this.selectedDate = '';
     // 按统计周期粒度反显：年→只填年；年月→填年月、日为空；年月日→全填
     this.filterYear = period.length >= 4 ? period.substring(0, 4) : '';
     this.filterMonth = period.length >= 7 ? period.substring(5, 7) : '';
@@ -1886,28 +1934,47 @@ struct Index {
     this.filterCategory = category;
     this.filterCategoryLabel = category;
     this.filterDetail = '';
-    // 下钻走独立的分类条件，清空多选项目/明细，避免叠加筛选
-    this.filterProjects = [];
+    // v11 关键修复：分类必须同时落进「项目」筛选框（filterProjects），
+    // 而不是只存在于独立的 filterCategory 隐藏条件里。旧写法把项目框清成
+    // 「全部项目」，用户看不到条件带进来；之后再改项目框还会与隐藏条件叠加。
+    this.filterProjects = category.length > 0 ? [category] : [];
     this.filterDetails = [];
+    this.rebuildProjectOptions();
+    this.rebuildDetailOptions();
     this.updateFilterSummaries();
-    // 统计排行按支出统计，下钻固定反显「仅支出」（须在 refresh 之前设置）
-    this.filterType = 'expense';
+    // 收支类型由统计排行项原样带入（当前排行是支出；不再靠明细页猜测），须在 refresh 之前设置
+    this.filterType = type === 'income' || type === 'expense' ? type : '';
     this.refreshDatePickers();
     this.syncDatePrefix();
     this.currentTabIndex = 0;
     this.tabsController.changeIndex(0);
     this.applyFilter();
+    // 列表回到顶部：沿用下钻前的滚动位置会让短结果看起来像没筛到/筛错了
+    if (this.resultCount > 0) {
+      setTimeout(() => {
+        this.listScroller.scrollToIndex(0, false, ScrollAlign.START);
+      }, 80);
+    }
   }
 
-  /** 只清除统计下钻的分类条件，保留其它筛选 */
+  /** 清除统计下钻：提示条、独立分类条件与项目筛选框里的下钻分类一起清掉 */
   private clearDrillDown(): void {
-    this.filterCategory = '';
-    this.filterCategoryLabel = '';
+    const category: string = this.filterCategory;
+    this.clearDrillDownMarker();
+    if (category.length > 0) {
+      this.filterProjects = this.filterProjects.filter((p: string): boolean => p !== category);
+    }
+    this.rebuildDetailOptions();
+    this.updateFilterSummaries();
     this.applyFilter();
   }
 
   /** 关闭搜索时清空全部筛选条件 */
   private clearAllFilters(): void {
+    if (this.searchTimer >= 0) {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = -1;
+    }
     this.searchText = '';
     this.filterDatePrefix = '';
     this.filterDetail = '';

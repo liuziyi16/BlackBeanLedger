@@ -19,6 +19,8 @@ class DimOption {
 /** 分类统计 */
 class CategoryStat {
   name: string = '';
+  /** 该排行项的收支类型：当前排行只统计支出，下钻时原样带到明细筛选框 */
+  type: string = 'expense';
   icon: string = '';
   amount: number = 0;
   percent: number = 0;
@@ -95,6 +97,10 @@ export struct StatsContent {
   /** 当前选中的主 Tab 索引（由外层 Index 传入），切到统计页时重播数字动画 */
   @Prop @Watch('onActiveTabChanged') activeTab: number = 0;
   @State categoryStats: CategoryStat[] = [];
+  /** 当前 categoryStats 实际对应的统计周期（与排行同批写入，避免切周期加载中下钻错配新周期） */
+  private categoryStatsPeriod: string = '';
+  /** loadStats 序号：只接受最后一次加载结果，旧请求晚返回时不覆盖新周期排行 */
+  private loadSeq: number = 0;
   @State periodTitle: string = '';
   @State isLoading: boolean = true;
   /** Canvas 环形图空状态背景色（跟随深浅模式） */
@@ -130,8 +136,8 @@ export struct StatsContent {
     { key: 'month', label: '按月' },
     { key: 'day', label: '按日' }
   ];
-  /** 点击分类排行项下钻到明细：period=当前统计周期，category=分类名 */
-  onDrillDown: (period: string, category: string) => void = () => {};
+  /** 点击分类排行项下钻到明细：period=排行实际周期，category=分类全名，type=收支类型 */
+  onDrillDown: (period: string, category: string, type: string) => void = () => {};
 
   aboutToAppear(): void {
     this.updateCanvasColor();
@@ -363,9 +369,16 @@ export struct StatsContent {
   }
 
   async loadStats(): Promise<void> {
+    const seq: number = ++this.loadSeq;
     this.isLoading = true;
     try {
-      this.allRecords = await this.db.getAllRecords();
+      const records: Record[] = await this.db.getAllRecords();
+      // 切换周期会连续触发 loadStats：旧请求若晚返回，直接丢弃，
+      // 否则界面排行与 selectedKey 会属于不同周期，下钻条件随之错位。
+      if (seq !== this.loadSeq) {
+        return;
+      }
+      this.allRecords = records;
       this.rebuildPickers();
       this.syncSelectedKey();
       const prefix: string = this.selectedKey;
@@ -389,6 +402,7 @@ export struct StatsContent {
       this.totalExpense = expense;
       this.totalIncome = income;
       this.animateNumbers();
+      this.categoryStatsPeriod = prefix;
       this.categoryStats = this.buildCategoryStats(expenseRecords);
       // v6：一次遍历聚合出各月收支，趋势与对比共用，不再额外查库
       this.buildMonthTotals();
@@ -400,9 +414,13 @@ export struct StatsContent {
         this.drawTrendChart();
       }, 100);
     } catch (err) {
-      console.error(`统计页数据加载失败: ${JSON.stringify(err)}`);
+      if (seq === this.loadSeq) {
+        console.error(`统计页数据加载失败: ${JSON.stringify(err)}`);
+      }
     } finally {
-      this.isLoading = false;
+      if (seq === this.loadSeq) {
+        this.isLoading = false;
+      }
     }
   }
 
@@ -426,6 +444,7 @@ export struct StatsContent {
       const catItem: CategoryItem | undefined = expenseCategories.find(c => c.name === category);
       const stat: CategoryStat = new CategoryStat();
       stat.name = category;
+      stat.type = 'expense';
       stat.icon = catItem ? catItem.icon : '📋';
       stat.amount = amount;
       stat.percent = totalAll > 0 ? (amount / totalAll) * 100 : 0;
@@ -1234,8 +1253,10 @@ export struct StatsContent {
     .width('100%')
     .padding({ left: 16, right: 16, top: 16, bottom: 16 })
     .onClick(() => {
-      // 下钻：把当前统计周期与分类带到明细页
-      this.onDrillDown(this.selectedKey, stat.name);
+      // 下钻：周期必须与当前展示的排行同批（categoryStatsPeriod），
+      // 不能用可能已切换、但新排行尚未加载完的 selectedKey。
+      const period: string = this.categoryStatsPeriod.length > 0 ? this.categoryStatsPeriod : this.selectedKey;
+      this.onDrillDown(period, stat.name, stat.type);
     });
   }
 

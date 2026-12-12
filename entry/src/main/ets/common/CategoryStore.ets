@@ -312,66 +312,53 @@ export class CategoryStore {
   /**
    * 用服务端下发的清单覆盖缓存。
    *
-   * 四组各自独立判断：某一组为空时保留旧值 —— 服务端少给一个字段
-   * （比如只回 expense 没回 income）时，不会把已有的收入分类清空，
-   * 收入分类也就不会退回内置名单或被支出清单顶掉。
-   *
-   * 三个颜色映射是新增的可选尾部参数：老调用方（只传四组）行为完全不变；
-   * 服务端回空对象时同样保留旧颜色，不会因为一次失败响应把配色刷没。
-   *
-   * detailMap（项目 -> 明细）同样是可选尾部参数：服务端没回 detail_map
-   * 时保留旧缓存，不会把「明细按项目隔离」的能力一次刷没。
+   * v13：区分「字段缺失（undefined）」与「明确空数组」。
+   * 缺失 = 服务端没下发这一组（老版本/少字段），保留旧缓存；
+   * 明确空数组 = 服务端说这一组已经删光，必须覆盖清空，
+   * 否则删掉的最后一个分类会在记账页「复活」还能继续选。
+   * 颜色映射与 detailMap 同理：undefined 保留，空对象清空。
    *
    * @returns true 表示清单有变化（界面需要重新读）
    */
-  async apply(expense: string[], income: string[], detail: string[], full: string[],
+  async apply(expense: string[] | undefined, income: string[] | undefined,
+    detail: string[] | undefined, full: string[] | undefined,
     colorDetail?: Record<string, string>, colorCat?: Record<string, string>,
     colorFlag?: Record<string, string>,
     detailMap?: Record<string, string[]>): Promise<boolean> {
-    const exp: string[] = this.sanitize(expense);
-    const inc: string[] = this.sanitize(income);
-    const det: string[] = this.sanitize(detail);
-    const all: string[] = this.sanitize(full);
-    const dm: Map<string, string[]> = this.sanitizeDetailMap(detailMap);
-    if (exp.length === 0 && inc.length === 0 && det.length === 0 && all.length === 0 &&
-      dm.size === 0) {
+    if (expense === undefined && income === undefined && detail === undefined &&
+      full === undefined && colorDetail === undefined && colorCat === undefined &&
+      colorFlag === undefined && detailMap === undefined) {
       return false;
     }
-    const cd: Map<string, string> = this.sanitizeColors(colorDetail);
-    const cc: Map<string, string> = this.sanitizeColors(colorCat);
-    const cf: Map<string, string> = this.sanitizeColors(colorFlag);
     const beforeStr: string = JSON.stringify([this.expense, this.income, this.detail, this.full]) +
       this.serializeColors(this.colorDetail) + this.serializeColors(this.colorCat) +
       this.serializeColors(this.colorFlag) + this.serializeDetailMap(this.detailMap);
-    if (exp.length > 0) {
-      this.expense = exp;
+    if (expense !== undefined) {
+      this.expense = this.sanitize(expense);
     }
-    if (inc.length > 0) {
-      this.income = inc;
+    if (income !== undefined) {
+      this.income = this.sanitize(income);
     }
-    if (det.length > 0) {
-      this.detail = det;
+    if (detail !== undefined) {
+      this.detail = this.sanitize(detail);
     }
-    if (all.length > 0) {
-      this.full = all;
-    } else {
+    if (full !== undefined) {
+      this.full = this.sanitize(full);
+    } else if (expense !== undefined || income !== undefined) {
       // 服务端没单独回 full 时，用支出 + 收入拼一份，保证「是否已知分类」判断可用
-      const merged: string[] = this.sanitize(this.expense.concat(this.income));
-      if (merged.length > 0) {
-        this.full = merged;
-      }
+      this.full = this.sanitize(this.expense.concat(this.income));
     }
-    if (cd.size > 0) {
-      this.colorDetail = cd;
+    if (colorDetail !== undefined) {
+      this.colorDetail = this.sanitizeColors(colorDetail);
     }
-    if (cc.size > 0) {
-      this.colorCat = cc;
+    if (colorCat !== undefined) {
+      this.colorCat = this.sanitizeColors(colorCat);
     }
-    if (cf.size > 0) {
-      this.colorFlag = cf;
+    if (colorFlag !== undefined) {
+      this.colorFlag = this.sanitizeColors(colorFlag);
     }
-    if (dm.size > 0) {
-      this.detailMap = dm;
+    if (detailMap !== undefined) {
+      this.detailMap = this.sanitizeDetailMap(detailMap);
     }
     const afterStr: string = JSON.stringify([this.expense, this.income, this.detail, this.full]) +
       this.serializeColors(this.colorDetail) + this.serializeColors(this.colorCat) +
@@ -488,6 +475,129 @@ export class CategoryStore {
     const key: string = this.alignOrderKey(project, this.getDetailProjects());
     const v: string[] | undefined = this.orderDetail.get(key);
     return v !== undefined ? v.slice() : [];
+  }
+
+  /**
+   * 项目改名后，把本地缓存里的旧名全部换成新名并落盘：
+   * 手动排序表（只存名字，不迁移的话改名项目会掉到列表末尾）、
+   * 支出/收入/全量清单、detail_map 与明细顺序的键、分类颜色键。
+   * 服务端刷新（apply）随后会覆盖清单部分；这里保证刷新失败时本地也不残留旧名。
+   */
+  async renameProjectCache(oldName: string, newName: string): Promise<void> {
+    if (oldName.length === 0 || newName.length === 0 || oldName === newName) {
+      return;
+    }
+    const swap = (arr: string[]): string[] => {
+      const out: string[] = [];
+      for (const n of arr) {
+        const v: string = n === oldName ? newName : n;
+        if (out.indexOf(v) < 0) {
+          out.push(v);
+        }
+      }
+      return out;
+    };
+    this.orderProject = swap(this.orderProject);
+    this.expense = swap(this.expense);
+    this.income = swap(this.income);
+    this.full = swap(this.full);
+    const dm: Map<string, string[]> = new Map<string, string[]>();
+    this.detailMap.forEach((v: string[], k: string) => {
+      dm.set(k === oldName ? newName : k, v);
+    });
+    this.detailMap = dm;
+    const om: Map<string, string[]> = new Map<string, string[]>();
+    this.orderDetail.forEach((v: string[], k: string) => {
+      om.set(k === oldName ? newName : k, v);
+    });
+    this.orderDetail = om;
+    const catColor: string | undefined = this.colorCat.get(oldName);
+    if (catColor !== undefined) {
+      this.colorCat.delete(oldName);
+      if (!this.colorCat.has(newName)) {
+        this.colorCat.set(newName, catColor);
+      }
+    }
+    await this.persistAll();
+  }
+
+  /**
+   * 明细改名 / 换项目后，迁移本地缓存：
+   * detail_map 里从旧项目移到新项目（改名则换名）、明细顺序表同样迁移、
+   * 全局明细清单与明细颜色键换名。刷新失败时本地也不残留旧组合。
+   */
+  async renameDetailCache(oldProject: string, oldDetail: string,
+    newProject: string, newDetail: string): Promise<void> {
+    if (oldDetail.length === 0 || newDetail.length === 0) {
+      return;
+    }
+    if (oldProject === newProject && oldDetail === newDetail) {
+      return;
+    }
+    const moveInMap = (m: Map<string, string[]>): void => {
+      const oldList: string[] | undefined = m.get(oldProject);
+      if (oldList !== undefined) {
+        const rest: string[] = [];
+        for (const n of oldList) {
+          if (n !== oldDetail) {
+            rest.push(n);
+          }
+        }
+        if (rest.length > 0) {
+          m.set(oldProject, rest);
+        } else {
+          m.delete(oldProject);
+        }
+      }
+      const newList: string[] | undefined = m.get(newProject);
+      const merged: string[] = newList !== undefined ? newList.slice() : [];
+      if (merged.indexOf(newDetail) < 0) {
+        merged.push(newDetail);
+      }
+      m.set(newProject, merged);
+    };
+    moveInMap(this.detailMap);
+    moveInMap(this.orderDetail);
+    if (oldDetail !== newDetail) {
+      const det: string[] = [];
+      for (const n of this.detail) {
+        const v: string = n === oldDetail ? newDetail : n;
+        if (det.indexOf(v) < 0) {
+          det.push(v);
+        }
+      }
+      this.detail = det;
+      const c: string | undefined = this.colorDetail.get(oldDetail);
+      if (c !== undefined) {
+        this.colorDetail.delete(oldDetail);
+        if (!this.colorDetail.has(newDetail)) {
+          this.colorDetail.set(newDetail, c);
+        }
+      }
+    }
+    await this.persistAll();
+  }
+
+  /** 把全部缓存写回 preferences（apply 与改名迁移共用，写失败不抛） */
+  private async persistAll(): Promise<void> {
+    if (!this.prefs) {
+      return;
+    }
+    try {
+      await this.prefs.put(KEY_EXPENSE, JSON.stringify(this.expense));
+      await this.prefs.put(KEY_INCOME, JSON.stringify(this.income));
+      await this.prefs.put(KEY_DETAIL, JSON.stringify(this.detail));
+      await this.prefs.put(KEY_FULL, JSON.stringify(this.full));
+      await this.prefs.put(KEY_COLOR_DETAIL, this.serializeColors(this.colorDetail));
+      await this.prefs.put(KEY_COLOR_CAT, this.serializeColors(this.colorCat));
+      await this.prefs.put(KEY_COLOR_FLAG, this.serializeColors(this.colorFlag));
+      await this.prefs.put(KEY_DETAIL_MAP, this.serializeDetailMap(this.detailMap));
+      await this.prefs.put(KEY_ORDER_PROJECT, JSON.stringify(this.orderProject));
+      await this.prefs.put(KEY_ORDER_DETAIL, this.serializeDetailMap(this.orderDetail));
+      await this.prefs.flush();
+    } catch (err) {
+      // 缓存写失败不影响本次使用
+    }
   }
 
   getExpense(): string[] {
