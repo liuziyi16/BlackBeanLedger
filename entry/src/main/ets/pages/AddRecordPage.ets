@@ -463,10 +463,12 @@ export struct AddRecordContent {
     });
   }
 
-  /** 保存后静默同步：本地已落库并标脏，即使此刻无网也会在下一轮轮询补推 */
+  /** 保存后静默同步：本地已落库并标脏，即使此刻无网也会在下一轮轮询补推。
+   *  自动同步开关关掉时不跑（v13 修：旧版关掉开关保存后照样同步）。 */
   private async autoSyncAfterSave(): Promise<void> {
     try {
-      if (!SyncConfig.getInstance().isReady()) {
+      const config: SyncConfig = SyncConfig.getInstance();
+      if (!config.isReady() || !config.isAutoSync()) {
         return;
       }
       const result: SyncResult = await SyncService.getInstance().quickSync();

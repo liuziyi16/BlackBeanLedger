@@ -14,6 +14,10 @@ export interface SyncResult {
   pushed: number;
   pulled: number;
   skipped: number;
+  /** 本轮因远端已删除而对账删掉的本地记录数 */
+  removed: number;
+  /** 本轮两边都改过的冲突条数（本地版本已另存为冲突副本） */
+  conflicts: number;
   message: string;
 }
 
@@ -24,12 +28,29 @@ export interface PullResult {
 }
 
 /**
- * 同步编排：本地为主 + 推拉
+ * 同步编排：本地为主 + 推拉（v13 全量对账版）
  *
- * 顺序很关键：先推删除 → 再推新增/修改 → 最后拉取。
- * 这样拉取时服务端已经包含本地刚推的数据，不会把本地新记录判成"远端缺失"。
+ * 一轮同步的顺序：
+ *   0. 选路 + 刷新分类 + 拉全量远端快照（先校验完整性，不完整整轮中止）
+ *   1. 推删除墓碑
+ *   2. 推新增/修改（推送前用快照 + 上次同步指纹做冲突三方比对）
+ *   3. 把快照合并进本地（跳过待删/刚推送/已删除的，内容没变的不写库）
+ *   4. 删除对账：本地干净的已同步记录不在快照里 = 远端已删，本地跟着删
  *
- * 冲突策略：本地 dirty=1 的记录永不被远端覆盖（用户刚记的不能丢）。
+ * 为什么每轮全量拉：旧版增量只拉当月+上月，旧月份的远端增/改/删
+ * 永久漏同步，远端删除也永远拉不回来。个人账本量级全量拉取可接受，
+ * 且合并时做内容比对，没变的记录不写库。全量快照同时是冲突判断
+ * 和删除对账的基准，一份数据三处用。
+ *
+ * 冲突策略（v13）：上次同步结束时存一份服务端内容指纹（baseline）。
+ * 本地 dirty 且远端相对 baseline 也变了、且两边内容不同 = 两边都改过。
+ * 此时原记录接受远端版本，本地版本另存一条新记录（备注加「冲突副本」）
+ * 并在结果文案里报数 —— 任何一边的数据都不丢，由用户事后删掉不要的那条。
+ * 只有本地改了则正常推送覆盖；只有远端改了则拉取覆盖本地干净记录。
+ *
+ * 安全原则：快照不完整（ok 不为 true / count 与条数对不上）整轮中止，
+ * 不对账、不推进 rev 与上次同步时间；服务端返回空列表而本地有已同步
+ * 记录时跳过删除对账并报失败，防冷缓存/故障空响应误删本地账。
  */
 export class SyncService {
   private static instance: SyncService | null = null;
@@ -38,6 +59,13 @@ export class SyncService {
   private selector: ServerSelector = ServerSelector.getInstance();
   private categoryStore: CategoryStore = CategoryStore.getInstance();
   private running: boolean = false;
+  /** 轮询选路/问 rev 进行中标记：探活慢时防 30 秒定时器叠加并发轮询 */
+  private polling: boolean = false;
+  /** 上一轮同步尝试的结束时刻与成败（轮询补推失败退避用，内存态即可） */
+  private lastAttemptAt: number = 0;
+  private lastAttemptOk: boolean = true;
+  /** 本地有待推送但上一轮刚失败时，轮询至少隔这么久再重试 */
+  private static readonly RETRY_BACKOFF_MS: number = 120 * 1000;
 
   private constructor() {
   }
@@ -58,73 +86,194 @@ export class SyncService {
     return this.selector;
   }
 
-  /** 按月份键 'YYYY-MM' 取上月 */
-  private prevMonth(year: number, month: number): string {
-    if (month === 1) {
-      return `${year - 1}-12`;
-    }
-    return `${year}-${String(month - 1).padStart(2, '0')}`;
+  private emptyResult(ok: boolean, message: string): SyncResult {
+    const r: SyncResult = {
+      ok: ok, pushed: 0, pulled: 0, skipped: 0, removed: 0, conflicts: 0, message: message
+    };
+    return r;
   }
 
-  private nowKey(): string[] {
-    const d: Date = new Date();
-    const y: number = d.getFullYear();
-    const m: number = d.getMonth() + 1;
-    return [`${y}-${String(m).padStart(2, '0')}`, this.prevMonth(y, m)];
+  /** 内容指纹：只比用户可见字段，金额按分取整避免浮点尾差 */
+  private contentHash(amount: number, type: string, category: string,
+    detail: string, note: string, date: string): string {
+    const src: string = `${Math.round(amount * 100)}|${type}|${category}|${detail}|${note}|${date}`;
+    let h: number = 5381;
+    for (let i: number = 0; i < src.length; i++) {
+      h = ((h << 5) + h + src.charCodeAt(i)) | 0;
+    }
+    return `h${(h >>> 0).toString(36)}`;
+  }
+
+  private localHash(r: Record): string {
+    return this.contentHash(r.amount, r.type, r.category,
+      r.detail !== undefined && r.detail !== null ? r.detail : '',
+      r.note !== undefined && r.note !== null ? r.note : '', r.date);
+  }
+
+  private remoteHash(r: RemoteRecord): string {
+    const cat: string = r.category !== undefined && r.category !== null ? r.category : '';
+    const type: string = r.type;
+    return this.contentHash(r.amount, type,
+      cat.trim().length > 0 ? cat : normalizeCategory(cat, type === 'income' ? 'income' : 'expense'),
+      r.detail !== undefined && r.detail !== null ? r.detail : '',
+      r.note !== undefined && r.note !== null ? r.note : '',
+      r.date !== undefined && r.date !== null ? r.date : '');
+  }
+
+  /** 远端 updated_at 解析成毫秒；格式不明/缺失返回 0 */
+  private parseUpdatedAt(r: RemoteRecord): number {
+    if (r.updated_at === undefined || r.updated_at === null || r.updated_at.length === 0) {
+      return 0;
+    }
+    const t: number = Date.parse(r.updated_at);
+    return Number.isFinite(t) ? t : 0;
   }
 
   /**
-   * 执行同步
-   * @param full 首次同步传 true，会拉取全部历史
+   * 拉取完整性校验（v13）：ok 不为 true、records 缺失、
+   * count 与实际条数对不上，一律整轮中止。
+   * 旧版不校验，残缺/空响应会被当成功，首次全量机会被消费掉，
+   * 之后只走增量窗口，历史账永远拉不下来。
+   */
+  private validateList(result: ListResult): void {
+    if (result === undefined || result === null || result.ok !== true) {
+      throw new Error('服务端列表返回异常，已中止同步（本地数据未改动）');
+    }
+    if (result.records === undefined || result.records === null) {
+      throw new Error('服务端列表缺少 records，已中止同步（本地数据未改动）');
+    }
+    if (typeof result.count !== 'number' || result.count !== result.records.length) {
+      throw new Error('服务端列表不完整（条数对不上），已中止同步以防误删');
+    }
+  }
+
+  /** 推送回执完整性校验：没有 results 数组就不能当推送成功 */
+  private validatePush(result: PushResult): void {
+    if (result === undefined || result === null ||
+      result.results === undefined || result.results === null) {
+      throw new Error('服务端推送回执异常，本轮推送结果未知，将自动重试');
+    }
+    if (result.ok !== true && result.results.length === 0) {
+      const reason: string = result.error !== undefined && result.error !== null &&
+        result.error.length > 0 ? result.error : '服务端拒绝推送';
+      throw new Error(reason);
+    }
+  }
+
+  /**
+   * 执行同步。v13 起每轮都全量拉取对账，full 参数保留兼容旧调用方，
+   * 不再区分增量/全量窗口。
    */
   async sync(full: boolean): Promise<SyncResult> {
     if (this.running) {
-      return { ok: false, pushed: 0, pulled: 0, skipped: 0, message: '同步进行中' };
+      return this.emptyResult(false, '同步进行中');
     }
     if (!this.config.isReady()) {
-      return { ok: false, pushed: 0, pulled: 0, skipped: 0, message: '请先在设置里填写服务器地址和 API Key' };
+      return this.emptyResult(false, '请先在设置里填写服务器地址和 API Key');
     }
     this.running = true;
-    // 选路：同步前复测最优候选，局域网优先 + 延迟低；结果写入 config 供下面所有 client 使用
-    await this.selector.selectBest();
-    const client: NocoClient = new NocoClient(this.config.getServerUrl(), this.config.getApiKey());
     let pushed: number = 0;
     let pulled: number = 0;
     let skipped: number = 0;
+    let removed: number = 0;
+    let conflicts: number = 0;
+    let ok: boolean = false;
     const problems: string[] = [];
+    const warnings: string[] = [];
     try {
-      // ---------- 0. 刷新分类（NocoDB 里加了分类，App 不用重编就能选到） ----------
-      await this.refreshCategories();
+      // 选路在 try 内：选路抛错也走 finally 复位 running，
+      // 不会让同步永久卡在「同步进行中」（旧版 selectBest 在 try 外）
+      await this.selector.selectBest();
+      const client: NocoClient = new NocoClient(this.config.getServerUrl(), this.config.getApiKey());
+      const serverUid: string = this.config.getActiveUid();
+
+      // 同步开始前先记下服务端 rev：成功后只消费到这个版本。
+      // 同步途中到达的远端变更 rev 会再变，下一轮轮询能发现，不会被吞。
+      let revBefore: string = '';
+      try {
+        const info: RevInfo = await client.rev();
+        if (info.ok === true && info.rev !== undefined && info.rev !== null) {
+          revBefore = info.rev;
+        }
+      } catch (e) {
+        revBefore = '';
+      }
+
+      // ---------- 0. 刷新分类 + 拉全量快照 ----------
+      const catOk: boolean = await this.refreshCategories();
+      if (!catOk) {
+        warnings.push('分类刷新失败');
+      }
+      const snapshot: ListResult = await client.list('');
+      this.validateList(snapshot);
+      const remoteByUuid: Map<string, RemoteRecord> = new Map<string, RemoteRecord>();
+      const remoteByRid: Map<number, RemoteRecord> = new Map<number, RemoteRecord>();
+      for (const r of snapshot.records) {
+        const uuid: string = r.client_uuid !== undefined && r.client_uuid !== null ?
+          r.client_uuid : '';
+        const rid: number = r.remote_id !== undefined && r.remote_id !== null ? r.remote_id : 0;
+        if (uuid.length > 0) {
+          remoteByUuid.set(uuid, r);
+        }
+        if (rid > 0) {
+          remoteByRid.set(rid, r);
+        }
+      }
+      const baseline: Map<string, string> = await this.config.getSyncBaseline();
+      const lastSyncAt: number = await this.config.getLastSyncAt();
+
+      // 本地 dirty 与待删墓碑同 uuid 共存，只可能是删除中途崩溃的残留：
+      // 记录还在且被改过，说明用户保留了它，取消墓碑、按正常编辑推送，
+      // 避免先删服务端再把本地推回去的来回折腾。数据保留优先。
+      const dirtyBefore: Record[] = await this.db.getDirtyRecords();
+      const dirtyUuids: string[] = [];
+      for (const r of dirtyBefore) {
+        const uuid: string = r.clientUuid !== undefined && r.clientUuid !== null ?
+          r.clientUuid : '';
+        if (uuid.length > 0) {
+          dirtyUuids.push(uuid);
+        }
+      }
+      let dels: PendingDelete[] = await this.db.getPendingDeletes();
+      for (const d of dels) {
+        if (dirtyUuids.indexOf(d.clientUuid) >= 0) {
+          await this.db.clearPendingDelete(d.clientUuid);
+        }
+      }
+      dels = await this.db.getPendingDeletes();
 
       // ---------- 1. 推删除 ----------
-      const delItems: PushItem[] = [];
-      const dels: PendingDelete[] = await this.db.getPendingDeletes();
-      for (const d of dels) {
-        delItems.push({
-          client_uuid: d.clientUuid,
-        remote_id: d.remoteId,
-          amount: 0,
-          type: 'expense',
-          category: '',
-          note: '',
-          detail: '',
-          date: '',
-          deleted: true
-        });
-      }
-      if (delItems.length > 0) {
+      const deletedUuids: string[] = [];
+      if (dels.length > 0) {
+        const delItems: PushItem[] = [];
+        for (const d of dels) {
+          delItems.push({
+            client_uuid: d.clientUuid,
+            remote_id: d.remoteId,
+            amount: 0,
+            type: 'expense',
+            category: '',
+            note: '',
+            detail: '',
+            date: '',
+            deleted: true
+          });
+        }
         const pr: PushResult = await client.push(delItems);
+        this.validatePush(pr);
         const seen: string[] = [];
         for (const r of pr.results) {
           seen.push(r.client_uuid);
           if (r.action === 'deleted' || r.action === 'noop') {
             await this.db.clearPendingDelete(r.client_uuid);
+            deletedUuids.push(r.client_uuid);
             pushed++;
           } else {
             problems.push(`删除 ${r.client_uuid} 失败`);
           }
         }
-        // 对账：服务端没回执的删除项不清除待删标记（下次再推），并计入问题
+        // 对账：服务端没回执的删除项不清除墓碑（下次再推），并计入问题。
+        // 墓碑还在的记录，合并阶段会跳过，不会被拉回来复活。
         for (const item of delItems) {
           if (seen.indexOf(item.client_uuid) < 0) {
             problems.push(`删除 ${item.client_uuid} 无回执`);
@@ -133,17 +282,105 @@ export class SyncService {
         }
       }
 
-      // ---------- 2. 推新增/修改 ----------
+      // ---------- 2. 推新增/修改（先做冲突三方比对） ----------
       const dirty: Record[] = await this.db.getDirtyRecords();
-      if (dirty.length > 0) {
+      const toPush: Record[] = [];
+      const conflictUuids: string[] = [];
+      const alreadySameUuids: string[] = [];
+      for (const r of dirty) {
+        const uuid: string = r.clientUuid !== undefined && r.clientUuid !== null ?
+          r.clientUuid : '';
+        const rid: number = r.remoteId !== undefined && r.remoteId !== null ? r.remoteId : 0;
+        let remote: RemoteRecord | undefined = uuid.length > 0 ?
+          remoteByUuid.get(uuid) : undefined;
+        if (remote === undefined && rid > 0) {
+          remote = remoteByRid.get(rid);
+        }
+        if (remote !== undefined && rid > 0) {
+          const rHash: string = this.remoteHash(remote);
+          const lHash: string = this.localHash(r);
+          if (rHash === lHash) {
+            // 两边内容已经一致（多半是上次推送落库但回执丢了）：
+            // 不用再推，清脏即可
+            const clean: boolean = await this.db.markSyncedIfUnchanged(r.id, rid, r);
+            if (clean) {
+              alreadySameUuids.push(uuid);
+              pushed++;
+              continue;
+            }
+          } else {
+            const baseHash: string | undefined = uuid.length > 0 ?
+              baseline.get(uuid) : undefined;
+            let remoteChanged: boolean = false;
+            if (baseHash !== undefined) {
+              remoteChanged = rHash !== baseHash;
+            } else {
+              // 还没有基准（升级后首轮）：退回比对远端 updated_at
+              // 与上次成功同步时间。时钟偏差可能误判，基准建立后即准确。
+              remoteChanged = this.parseUpdatedAt(remote) > lastSyncAt && lastSyncAt > 0;
+            }
+            if (remoteChanged) {
+              // 两边都改过：本地版本另存冲突副本，原记录接受远端版本。
+              // 任何一边都不丢，文案报数，用户事后删掉不要的那条。
+              // 上一轮冲突副本若已存在（同步中途失败重试），不重复建。
+              let copyExists: boolean = false;
+              const scanPool: Record[] = dirty.concat(toPush);
+              for (const cand of scanPool) {
+                const candNote: string = cand.note !== undefined && cand.note !== null ?
+                  cand.note : '';
+                const candDetail: string = cand.detail !== undefined && cand.detail !== null ?
+                  cand.detail : '';
+                const origDetail: string = r.detail !== undefined && r.detail !== null ?
+                  r.detail : '';
+                if (cand.id !== r.id && candNote.indexOf('冲突副本') >= 0 &&
+                  Math.round(cand.amount * 100) === Math.round(r.amount * 100) &&
+                  cand.type === r.type && cand.category === r.category &&
+                  candDetail === origDetail && cand.date === r.date) {
+                  copyExists = true;
+                  break;
+                }
+              }
+              if (!copyExists) {
+                const copy: InsertRecord = new InsertRecord();
+                copy.amount = r.amount;
+                copy.type = r.type;
+                copy.category = r.category;
+                copy.detail = r.detail !== undefined && r.detail !== null ? r.detail : '';
+                const note: string = r.note !== undefined && r.note !== null ? r.note : '';
+                copy.note = note.indexOf('冲突副本') >= 0 ? note :
+                  (note.length > 0 ? `${note}（冲突副本）` : '冲突副本');
+                copy.date = r.date;
+                copy.timestamp = r.timestamp;
+                copy.dirty = true;
+                const copyId: number = await this.db.insertRecord(copy);
+                const copyRecord: Record | null = await this.db.getRecordById(copyId);
+                if (copyRecord !== null) {
+                  toPush.push(copyRecord);
+                }
+              }
+              conflictUuids.push(uuid);
+              conflicts++;
+              continue;
+            }
+          }
+        }
+        toPush.push(r);
+      }
+
+      const pushedUuids: string[] = alreadySameUuids.slice();
+      if (toPush.length > 0) {
         // 服务端单次上限 300，分批
         const batchSize: number = 100;
-        for (let i = 0; i < dirty.length; i += batchSize) {
-          const slice: Record[] = dirty.slice(i, i + batchSize);
+        for (let i = 0; i < toPush.length; i += batchSize) {
+          const slice: Record[] = toPush.slice(i, i + batchSize);
           const items: PushItem[] = [];
+          const snapshotByUuid: Map<string, Record> = new Map<string, Record>();
           for (const r of slice) {
+            const uuid: string = r.clientUuid !== undefined && r.clientUuid !== null ?
+              r.clientUuid : '';
+            snapshotByUuid.set(uuid, r);
             items.push({
-              client_uuid: r.clientUuid !== undefined && r.clientUuid !== null ? r.clientUuid : '',
+              client_uuid: uuid,
               remote_id: r.remoteId !== undefined && r.remoteId !== null ? r.remoteId : 0,
               amount: r.amount,
               type: r.type,
@@ -154,21 +391,41 @@ export class SyncService {
             });
           }
           const pr: PushResult = await client.push(items);
-          // 按 uuid 回查本地 id
+          this.validatePush(pr);
           const seen: string[] = [];
           for (const res of pr.results as PushItemResult[]) {
             seen.push(res.client_uuid);
             if (res.action === 'inserted' || res.action === 'updated') {
               const remoteId: number = res.remote_id !== undefined ? res.remote_id : 0;
+              if (remoteId <= 0) {
+                // 回执说落库却没给 remote_id：不能算成功，保持 dirty 下轮重试
+                problems.push(`推送 ${res.client_uuid} 回执缺少 remote_id`);
+                skipped++;
+                continue;
+              }
               const local: Record | null = await this.db.getRecordByUuid(res.client_uuid);
-              if (local && remoteId > 0) {
-                await this.db.markSynced(local.id, remoteId);
+              if (local === null) {
+                // 推送途中用户删了这条：服务端已落库，补写墓碑，
+                // 下一轮推删除，合并阶段也会跳过它，不会复活
+                await this.db.addPendingDelete(res.client_uuid, remoteId);
+                pushedUuids.push(res.client_uuid);
+                pushed++;
+              } else {
+                const snap: Record | undefined = snapshotByUuid.get(res.client_uuid);
+                const clean: boolean = snap !== undefined ?
+                  await this.db.markSyncedIfUnchanged(local.id, remoteId, snap) : false;
+                if (!clean) {
+                  warnings.push('有记录在同步途中被修改，将在下一轮推送');
+                }
+                pushedUuids.push(res.client_uuid);
                 pushed++;
               }
             } else {
               skipped++;
               if (res.error !== undefined && res.error.length > 0) {
                 problems.push(res.error);
+              } else {
+                problems.push(`推送 ${res.client_uuid} 未落库（${res.action}）`);
               }
             }
           }
@@ -182,23 +439,97 @@ export class SyncService {
         }
       }
 
-      // ---------- 3. 拉取 ----------
-      const months: string[] = full ? [] : this.nowKey();
-      if (full) {
-        const all: ListResult = await client.list('');
-        const res = await this.applyRemote(all.records);
-        pulled += res.pulled;
-        skipped += res.skipped;
+      // ---------- 3. 合并远端快照 ----------
+      const pendingNow: PendingDelete[] = await this.db.getPendingDeletes();
+      const pendingUuids: string[] = [];
+      const pendingRids: number[] = [];
+      for (const p of pendingNow) {
+        if (p.clientUuid.length > 0) {
+          pendingUuids.push(p.clientUuid);
+        }
+        if (p.remoteId > 0) {
+          pendingRids.push(p.remoteId);
+        }
+      }
+      const pullRes: PullResult = await this.applyRemote(snapshot.records,
+        pendingUuids, pendingRids, pushedUuids, deletedUuids, conflictUuids);
+      pulled += pullRes.pulled;
+      skipped += pullRes.skipped;
+
+      // ---------- 4. 远端删除对账 ----------
+      const localAll: Record[] = await this.db.getAllRecords();
+      const candidates: Record[] = [];
+      for (const r of localAll) {
+        const uuid: string = r.clientUuid !== undefined && r.clientUuid !== null ?
+          r.clientUuid : '';
+        const rid: number = r.remoteId !== undefined && r.remoteId !== null ? r.remoteId : 0;
+        if (r.dirty === true || rid <= 0) {
+          continue;
+        }
+        if (uuid.length > 0 && remoteByUuid.has(uuid)) {
+          continue;
+        }
+        if (remoteByRid.has(rid)) {
+          continue;
+        }
+        if (pendingUuids.indexOf(uuid) >= 0 || pendingRids.indexOf(rid) >= 0) {
+          continue;
+        }
+        if (pushedUuids.indexOf(uuid) >= 0 || conflictUuids.indexOf(uuid) >= 0) {
+          continue;
+        }
+        candidates.push(r);
+      }
+      if (snapshot.count === 0 && candidates.length > 0) {
+        // 服务端说一条都没有、本地却有已同步记录：可能是真删光，
+        // 也可能是冷缓存/故障空响应。宁可报失败不删，防误删整本账；
+        // 真删光时在 App 里删本地记录即可，墓碑会同步过去。
+        problems.push('服务端返回空列表，已跳过删除对账以防误删');
       } else {
-        for (const m of months) {
-          const one: ListResult = await client.list(m);
-          const res = await this.applyRemote(one.records);
-          pulled += res.pulled;
-          skipped += res.skipped;
+        for (const r of candidates) {
+          // 删除前再确认仍是干净记录：拉取途中刚编辑过的不删
+          const gone: boolean = await this.db.deleteSyncedIfClean(r.id);
+          if (gone) {
+            removed++;
+          }
         }
       }
 
-      const ok: boolean = problems.length === 0;
+      // ---------- 5. 更新冲突基准 ----------
+      // 基准 = 本轮结束时已知的服务端状态：快照 - 已删 + 已推送内容。
+      // 只在本轮无失败时更新：中途失败保持旧基准，下一轮冲突能重新
+      // 检出（副本有防重），不会把远端版本悄悄冲掉。
+      if (problems.length === 0) {
+        try {
+          const nextBaseline: Map<string, string> = new Map<string, string>();
+          for (const r of snapshot.records) {
+            const uuid: string = r.client_uuid !== undefined && r.client_uuid !== null ?
+              r.client_uuid : '';
+            if (uuid.length > 0 && deletedUuids.indexOf(uuid) < 0) {
+              nextBaseline.set(uuid, this.remoteHash(r));
+            }
+          }
+          for (const r of toPush) {
+            const uuid: string = r.clientUuid !== undefined && r.clientUuid !== null ?
+              r.clientUuid : '';
+            if (uuid.length > 0 && pushedUuids.indexOf(uuid) >= 0) {
+              nextBaseline.set(uuid, this.localHash(r));
+            }
+          }
+          await this.config.setSyncBaseline(nextBaseline);
+        } catch (e) {
+          warnings.push('冲突基准保存失败');
+        }
+      }
+
+      ok = problems.length === 0;
+      if (ok && revBefore.length > 0) {
+        try {
+          await this.config.setLastRevFor(serverUid, revBefore);
+        } catch (e) {
+          // rev 写失败只会让下一轮多同步一次，不影响本轮结论
+        }
+      }
       // 把具体失败原因拼进 message，手动同步页 toast/状态栏直接可见
       const reasons: string[] = [];
       for (const p of problems) {
@@ -210,20 +541,52 @@ export class SyncService {
       const reasonText: string = reasons.length > 0
         ? '：' + reasons.slice(0, 3).join('；') + (reasons.length > 3 ? ` 等${reasons.length}条` : '')
         : '';
-      const msg: string = `推送 ${pushed} 条，拉取 ${pulled} 条` +
-        (problems.length > 0 ? `，${problems.length} 条失败${reasonText}` : '');
-      await this.config.recordSync(ok, msg);
-      return { ok: ok, pushed: pushed, pulled: pulled, skipped: skipped, message: msg };
+      let msg: string = `推送 ${pushed} 条，拉取 ${pulled} 条`;
+      if (removed > 0) {
+        msg += `，远端已删同步移除 ${removed} 条`;
+      }
+      if (conflicts > 0) {
+        msg += `，${conflicts} 条冲突已保留副本`;
+      }
+      if (skipped > 0) {
+        msg += `，跳过 ${skipped} 条`;
+      }
+      if (warnings.length > 0) {
+        msg += `（${warnings.join('；')}）`;
+      }
+      if (problems.length > 0) {
+        msg += `，${problems.length} 条失败${reasonText}`;
+      }
+      try {
+        await this.config.recordSync(ok, msg);
+      } catch (e) {
+        // 记录同步状态失败不改变本轮结论（旧版会把成功报成失败并降权服务器）
+      }
+      const result: SyncResult = {
+        ok: ok, pushed: pushed, pulled: pulled, skipped: skipped,
+        removed: removed, conflicts: conflicts, message: msg
+      };
+      return result;
     } catch (e) {
       const err = e as Error;
       // 当前服务器请求失败，降权；下次同步选路会自动换一台
       this.selector.reportFailure();
       const msg: string = `同步失败：${err.message}`;
-      await this.config.recordSync(false, msg);
+      try {
+        await this.config.recordSync(false, msg);
+      } catch (e2) {
+        // 同上，状态记录失败不掩盖原始错误
+      }
       console.error(`SyncService: ${msg}`);
-      return { ok: false, pushed: pushed, pulled: pulled, skipped: skipped, message: msg };
+      const result: SyncResult = {
+        ok: false, pushed: pushed, pulled: pulled, skipped: skipped,
+        removed: removed, conflicts: conflicts, message: msg
+      };
+      return result;
     } finally {
       this.running = false;
+      this.lastAttemptAt = Date.now();
+      this.lastAttemptOk = ok;
     }
   }
 
@@ -233,6 +596,9 @@ export class SyncService {
    * 抽成公开方法，除了同步流程调用，分类维护页 CRUD 成功后来一发，
    * 记账页的「分类 / 明细」下拉立刻就能选到新加的项 / 新改的名。
    * 失败只返回 false，不抛 —— 分类刷新失败不该阻断记账与同步。
+   *
+   * v13：校验 ok；字段缺失传 undefined（保留旧缓存），
+   * 明确空数组原样传（删光就清空，不再复活已删分类）。
    */
   async refreshCategories(): Promise<boolean> {
     if (!this.config.isReady()) {
@@ -241,12 +607,17 @@ export class SyncService {
     const client: NocoClient = new NocoClient(this.config.getServerUrl(), this.config.getApiKey());
     try {
       const detail: CatsDetail = await client.catsDetail();
-      const expCats: string[] = detail.expense !== undefined && detail.expense !== null ? detail.expense : [];
-      const incCats: string[] = detail.income !== undefined && detail.income !== null ? detail.income : [];
-      const detCats: string[] = detail.detail !== undefined && detail.detail !== null ? detail.detail : [];
-      const allCats: string[] = detail.full !== undefined && detail.full !== null ? detail.full : [];
-      // 颜色是旁路字段：老服务端不返回时是 undefined，apply 内部按「空即保留」处理
-      // detail_map 同理：项目 -> 明细 分组，缺省时记账页退回全局明细（老服务端兼容）
+      if (detail === undefined || detail === null || detail.ok !== true) {
+        return false;
+      }
+      const expCats: string[] | undefined = detail.expense !== undefined &&
+        detail.expense !== null ? detail.expense : undefined;
+      const incCats: string[] | undefined = detail.income !== undefined &&
+        detail.income !== null ? detail.income : undefined;
+      const detCats: string[] | undefined = detail.detail !== undefined &&
+        detail.detail !== null ? detail.detail : undefined;
+      const allCats: string[] | undefined = detail.full !== undefined &&
+        detail.full !== null ? detail.full : undefined;
       await this.categoryStore.apply(expCats, incCats, detCats, allCats,
         detail.color_detail, detail.color_cat, detail.color_flag, detail.detail_map);
       return true;
@@ -255,20 +626,49 @@ export class SyncService {
     }
   }
 
-  /** 把远端记录合并进本地，返回写入条数与跳过条数 */
-  private async applyRemote(recs: RemoteRecord[]): Promise<PullResult> {
+  /**
+   * 把远端快照合并进本地。
+   * 跳过：仍在待删墓碑中的（防复活）、本轮刚推送的（内容已一致）、
+   * 本轮已推删除的；冲突原记录强制接受远端版本（本地版已存副本）。
+   * 本地干净且内容与远端一致的记录不写库（全量拉取的性能关键）。
+   */
+  private async applyRemote(recs: RemoteRecord[], pendingUuids: string[],
+    pendingRids: number[], pushedUuids: string[], deletedUuids: string[],
+    conflictUuids: string[]): Promise<PullResult> {
     let pulled: number = 0;
     let skipped: number = 0;
-    if (recs === undefined || recs === null) {
-      const empty: PullResult = { pulled: pulled, skipped: skipped };
-      return empty;
+    const localAll: Record[] = await this.db.getAllRecords();
+    const localByUuid: Map<string, Record> = new Map<string, Record>();
+    const localByRid: Map<number, Record> = new Map<number, Record>();
+    for (const r of localAll) {
+      const uuid: string = r.clientUuid !== undefined && r.clientUuid !== null ?
+        r.clientUuid : '';
+      const rid: number = r.remoteId !== undefined && r.remoteId !== null ? r.remoteId : 0;
+      if (uuid.length > 0) {
+        localByUuid.set(uuid, r);
+      }
+      if (rid > 0) {
+        localByRid.set(rid, r);
+      }
     }
     for (const r of recs) {
-      const uuid: string = r.client_uuid !== undefined && r.client_uuid !== null ? r.client_uuid : '';
+      const uuid: string = r.client_uuid !== undefined && r.client_uuid !== null ?
+        r.client_uuid : '';
       const rid: number = r.remote_id !== undefined && r.remote_id !== null ? r.remote_id : 0;
       if (uuid.length === 0 && rid <= 0) {
         // 既无幂等键又无远端 ID，无法定位，跳过
         skipped++;
+        continue;
+      }
+      if ((uuid.length > 0 && pendingUuids.indexOf(uuid) >= 0) ||
+        (rid > 0 && pendingRids.indexOf(rid) >= 0)) {
+        // 本地已删、墓碑还没推成功：绝不拉回来复活
+        continue;
+      }
+      if (uuid.length > 0 && deletedUuids.indexOf(uuid) >= 0) {
+        continue;
+      }
+      if (uuid.length > 0 && pushedUuids.indexOf(uuid) >= 0) {
         continue;
       }
       // 远端脏数据直接跳过，不入库、不把坏类型强行转成支出
@@ -288,6 +688,17 @@ export class SyncService {
         skipped++;
         continue;
       }
+      // 内容没变且本地干净：不写库（全量快照里绝大多数是这种）
+      let local: Record | undefined = uuid.length > 0 ? localByUuid.get(uuid) : undefined;
+      if (local === undefined && rid > 0) {
+        local = localByRid.get(rid);
+      }
+      const isConflict: boolean = uuid.length > 0 && conflictUuids.indexOf(uuid) >= 0;
+      if (local !== undefined && local.dirty !== true && !isConflict &&
+        this.localHash(local) === this.remoteHash(r) &&
+        (local.remoteId !== undefined && local.remoteId !== null ? local.remoteId : 0) === rid) {
+        continue;
+      }
       const type: 'income' | 'expense' = r.type;
       const payload: InsertRecord = new InsertRecord();
       payload.amount = r.amount;
@@ -304,7 +715,7 @@ export class SyncService {
       payload.date = r.date;
       payload.timestamp = r.timestamp;
       payload.dirty = false;
-      const action: string = await this.db.upsertFromRemote(uuid, r.remote_id, payload);
+      const action: string = await this.db.upsertFromRemote(uuid, rid, payload, isConflict);
       if (action !== 'skipped') {
         pulled++;
       } else {
@@ -320,36 +731,61 @@ export class SyncService {
     return this.sync(true);
   }
 
-  /** 启动/下拉时的增量同步 */
+  /** 启动/下拉/保存后的同步（v13 每轮全量对账） */
   async quickSync(): Promise<SyncResult> {
-    const last: number = await this.config.getLastSyncAt();
-    return this.sync(last === 0);
+    return this.sync(false);
   }
 
   /**
-   * 前台轮询用：只问一个几十字节的版本号，变了才真正同步。
-   * 建议 30 秒一次 —— 一小时 120 次极轻请求，NocoDB 完全无感。
+   * 前台轮询用（建议 30 秒一次）：
+   * 先选路再问 rev（当前服务器连不上时自动换一台，不再永久停摆）；
+   * rev 按服务器分别比对；本地有 dirty/待删时即使 rev 没变也补推
+   * （离线记的账恢复网络后自动同步）。自动同步开关关掉时不跑。
    */
   async syncIfChanged(): Promise<boolean> {
-    if (this.running || !this.config.isReady()) {
+    if (this.running || this.polling || !this.config.isReady() ||
+      !this.config.isAutoSync()) {
       return false;
     }
-    let revStr: string = '';
+    this.polling = true;
     try {
+      return await this.pollOnce();
+    } finally {
+      this.polling = false;
+    }
+  }
+
+  private async pollOnce(): Promise<boolean> {
+    let revStr: string = '';
+    let lastRev: string = '';
+    try {
+      await this.selector.selectBest();
       const client: NocoClient = new NocoClient(this.config.getServerUrl(), this.config.getApiKey());
       const info: RevInfo = await client.rev();
-      revStr = info.rev;
-      const last: string = await this.config.getLastRev();
-      if (revStr === last) {
+      if (info.ok !== true || info.rev === undefined || info.rev === null) {
         return false;
       }
+      revStr = info.rev;
+      lastRev = await this.config.getLastRevFor(this.config.getActiveUid());
     } catch (e) {
       return false;
     }
-    const r: SyncResult = await this.sync(false);
-    if (r.ok && revStr.length > 0) {
-      await this.config.setLastRev(revStr);
+    let localPending: number = 0;
+    try {
+      localPending = await this.db.countDirty() + await this.db.countPendingDeletes();
+    } catch (e) {
+      localPending = 0;
     }
+    if (revStr === lastRev && localPending === 0) {
+      return false;
+    }
+    if (revStr === lastRev && localPending > 0 && !this.lastAttemptOk &&
+      Date.now() - this.lastAttemptAt < SyncService.RETRY_BACKOFF_MS) {
+      // 上一轮刚失败（多半还没网）：别每 30 秒全量重试，退避两分钟。
+      // rev 变化（远端有新数据）时不受退避限制。
+      return false;
+    }
+    const r: SyncResult = await this.sync(false);
     return r.ok;
   }
 

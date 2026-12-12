@@ -114,7 +114,7 @@ export class ServerSelector {
       return -1;
     }
     // 先按当前探活结果排序
-    let ordered: number[] = this.rankIndexes(servers);
+    const ordered: number[] = this.rankIndexes(servers);
     // 依次复测排在前面的候选（最多 3 台），有一台可用就停；
     // 以前只复测首位，首位挂了会直接选中一台没复测过的，同步大概率失败
     const candidates: number[] = ordered.slice(0, 3);
@@ -122,10 +122,15 @@ export class ServerSelector {
       await this.probeOne(idx, servers[idx]);
       const r: ProbeResult | undefined = this.results.get(idx);
       if (r !== undefined && r.ok) {
-        break;
+        // v13：只在已复测成功的候选里选。旧逻辑复测后重新全排序，
+        // 第 4 台若留有旧的「局域网+成功」记录会排到刚复测成功的
+        // 公网服务器前面被选中，而它其实可能已不可达。
+        this.config.setActiveIndex(idx);
+        return idx;
       }
     }
-    ordered = this.rankIndexes(servers);
+    // 候选全复测失败：仍选排序第一的尝试一次（探活失败不等于业务接口必失败），
+    // 同步失败会 reportFailure 降权，下一轮轮询再选路重试。
     const chosen: number = ordered.length > 0 ? ordered[0] : 0;
     this.config.setActiveIndex(chosen);
     return chosen;

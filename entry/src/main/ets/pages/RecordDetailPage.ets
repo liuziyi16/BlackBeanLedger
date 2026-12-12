@@ -4,6 +4,8 @@ import { RecordDatabase } from '../database/RecordDatabase';
 import { getCategoryIcon, categoryLabel } from '../constants/CategoryConstants';
 import { DateUtil } from '../utils/DateUtil';
 import { GlassDanger, GlassGhost, GlassIcon } from '../styles/GlassButton';
+import { SyncConfig } from '../common/SyncConfig';
+import { SyncService } from '../common/SyncService';
 
 /** 详情页路由参数 */
 class DetailParams {
@@ -94,6 +96,19 @@ struct RecordDetailPage {
     });
   }
 
+  /** 删除后静默同步（自动同步关掉时不跑，墓碑等手动同步/下次开启） */
+  private async autoSyncAfterDelete(): Promise<void> {
+    try {
+      const config: SyncConfig = SyncConfig.getInstance();
+      if (!config.isReady() || !config.isAutoSync()) {
+        return;
+      }
+      await SyncService.getInstance().quickSync();
+    } catch (e) {
+      // 同步失败不打扰用户，墓碑已在本地，轮询会补推
+    }
+  }
+
   private async deleteRecord(): Promise<void> {
     if (!this.record || this.busy) {
       return;
@@ -102,6 +117,9 @@ struct RecordDetailPage {
     try {
       await this.db.deleteRecord(this.record.id);
       promptAction.showToast({ message: '删除成功', duration: 2000 });
+      // v13：删除和保存一样触发静默同步，墓碑尽快推到服务端；
+      // 没网时墓碑留在本地，恢复网络后轮询会自动补推。
+      this.autoSyncAfterDelete();
       router.back();
     } catch (err) {
       const e = err as Error;
