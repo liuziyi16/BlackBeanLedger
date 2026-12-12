@@ -41,42 +41,95 @@ export struct SettingsContent {
   private cutoutColor: ResourceColor = $r('app.color.page_background');
 
   aboutToAppear(): void {
+    this.navigating = false;
     this.refreshLabels();
   }
 
   onPageShow(): void {
+    this.navigating = false;
     this.refreshLabels();
   }
 
   onRefreshTickChanged(): void {
+    // 从子页返回 / 切回设置 Tab 时 Index 递增 tick：标签与导航防重入一并复位
+    this.navigating = false;
     this.refreshLabels();
+  }
+
+  aboutToDisappear(): void {
+    // v15（area3 M11）：取消重试链并作废在途的标签刷新，
+    // 定时器不再写已销毁组件的 @State
+    this.cancelSyncRetry();
+    this.syncLabelSeq++;
   }
 
   private refreshLabels(): void {
     this.colorModeLabel = getModeLabel(this.themePrefs.getColorModeSync());
-    this.refreshSyncLabel();
+    // v15：每次刷新重置重试计数并取消旧链，只保留一条重试链；
+    // 旧版多链共享计数、加速耗尽，标签提前定格「未配置」
+    this.syncRetryCount = 0;
+    this.cancelSyncRetry();
+    const seq: number = ++this.syncLabelSeq;
+    this.refreshSyncLabel(seq);
   }
 
   private syncRetryCount: number = 0;
+  private syncRetryTimer: number = -1;
+  private syncLabelSeq: number = 0;
+  /** v15（area3 M5）：两行入口的双击防叠页标记 */
+  private navigating: boolean = false;
 
-  private async refreshSyncLabel(): Promise<void> {
+  private cancelSyncRetry(): void {
+    if (this.syncRetryTimer >= 0) {
+      clearTimeout(this.syncRetryTimer);
+      this.syncRetryTimer = -1;
+    }
+  }
+
+  private async refreshSyncLabel(seq: number): Promise<void> {
+    if (seq !== this.syncLabelSeq) {
+      return;
+    }
     const cfg: SyncConfig = SyncConfig.getInstance();
     // 内嵌 Tab 组件拿不到可靠的 UIAbilityContext，不能自己 init。
-    // 配置由 EntryAbility 异步初始化；这里轮询等待其完成（最多 ~3s）。
-    if (!cfg.isInitialized() || !cfg.isReady()) {
+    // 配置由 EntryAbility 异步初始化；未初始化才轮询等待（最多 ~3s）。
+    if (!cfg.isInitialized()) {
       if (this.syncRetryCount < 15) {
         this.syncRetryCount++;
-        setTimeout((): void => {
-          this.refreshSyncLabel();
+        this.syncRetryTimer = setTimeout((): void => {
+          this.syncRetryTimer = -1;
+          this.refreshSyncLabel(seq);
         }, 200);
       } else {
         this.syncLabel = '未配置';
       }
       return;
     }
+    // v15：已初始化但没配服务器 = 真「未配置」，立刻显示、不再白跑重试
+    if (!cfg.isReady()) {
+      this.syncRetryCount = 0;
+      this.syncLabel = '未配置';
+      return;
+    }
     this.syncRetryCount = 0;
     const lastAt: number = await cfg.getLastSyncAt();
+    if (seq !== this.syncLabelSeq) {
+      return;
+    }
     this.syncLabel = lastAt > 0 ? '已开启' : '已配置·待同步';
+  }
+
+  /** 双击防叠页：跳转进行中忽略后续点击，完成/失败后复位 */
+  private navigateTo(url: string): void {
+    if (this.navigating) {
+      return;
+    }
+    this.navigating = true;
+    router.pushUrl({ url: url }).then((): void => {
+      this.navigating = false;
+    }).catch((): void => {
+      this.navigating = false;
+    });
   }
 
   // ---------------- 线性图标 ----------------
@@ -219,11 +272,11 @@ export struct SettingsContent {
       // 分组列表：2 行设置项（预算 / 导出用户不需要，保持无入口）
       Column() {
         this.settingRow(2, '数据同步', 2, () => {
-          router.pushUrl({ url: 'pages/SyncSettingsPage' });
+          this.navigateTo('pages/SyncSettingsPage');
         });
         Divider().color(this.rowDivider).strokeWidth(0.5);
         this.settingRow(3, '深色模式', 3, () => {
-          router.pushUrl({ url: 'pages/DarkModePage' });
+          this.navigateTo('pages/DarkModePage');
         });
       }
       .width('100%')

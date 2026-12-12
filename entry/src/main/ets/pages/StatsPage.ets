@@ -1,4 +1,3 @@
-import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
 import { Record } from '../model/RecordModel';
 import { RecordDatabase } from '../database/RecordDatabase';
@@ -40,6 +39,9 @@ class MonthTrendPoint {
 class MonthTotal {
   expense: number = 0;
   income: number = 0;
+  /** v15：整数分累加（area5 L1），expense/income 由分值换算，避免浮点直加差 0.01 */
+  expenseCents: number = 0;
+  incomeCents: number = 0;
 }
 
 /**
@@ -94,8 +96,23 @@ export struct StatsContent {
   @State displayExpense: number = 0;
   @State displayIncome: number = 0;
   private countTimer: number = -1;
-  /** 当前选中的主 Tab 索引（由外层 Index 传入），切到统计页时重播数字动画 */
+  /** 当前选中的主 Tab 索引（由外层 Index 传入）；切到统计页（=1）时重新加载（v15 H1/H2） */
   @Prop @Watch('onActiveTabChanged') activeTab: number = 0;
+  /**
+   * v15：数据失效 tick（Index 传入 dataTick）。记账/编辑/删除/分类 CRUD/同步完成时递增：
+   * 正在统计页则立即重载，不在则置脏标记，下次切入时重载（area3 H1 / area4 H1 / area5 H2）。
+   */
+  @Prop @Watch('onRefreshTickChanged') refreshTick: number = 0;
+  /** v15：隐藏金额（Index 传入，与明细页眼睛开关同源）；统计页金额统一遮罩（area4 M2） */
+  @Prop hideAmount: boolean = false;
+  /** refreshTick 在非统计 Tab 时到达：数据已脏，切入时必须重载 */
+  private statsDirty: boolean = false;
+  /** 上次 loadStats 时的当前月份 YYYY-MM，用于跨月跟随判定（area3 M9） */
+  private lastCurrentMonthKey: string = '';
+  /** 用户是否手动选过非当前周期；选回当前周期则恢复跟随（跨月自动前进） */
+  private periodManuallyPicked: boolean = false;
+  /** 统计页 Scroll 控制器：切维度回顶（area4 L2） */
+  private statsScroller: Scroller = new Scroller();
   @State categoryStats: CategoryStat[] = [];
   /** 当前 categoryStats 实际对应的统计周期（与排行同批写入，避免切周期加载中下钻错配新周期） */
   private categoryStatsPeriod: string = '';
@@ -103,8 +120,6 @@ export struct StatsContent {
   private loadSeq: number = 0;
   @State periodTitle: string = '';
   @State isLoading: boolean = true;
-  /** Canvas 环形图空状态背景色（跟随深浅模式） */
-  @State canvasRingBg: string = '#E0E0E0';
   /** 统计维度 */
   @State dimension: StatDimension = 'month';
   /** 当前选中的日期键：year='YYYY' / month='YYYY-MM' / day='YYYY-MM-DD' */
@@ -140,33 +155,78 @@ export struct StatsContent {
   onDrillDown: (period: string, category: string, type: string) => void = () => {};
 
   aboutToAppear(): void {
-    this.updateCanvasColor();
     this.initPeriods();
     this.loadStats();
   }
 
   onPageShow(): void {
-    this.updateCanvasColor();
+    // 独立路由页路径；内嵌 Tab 时不依赖此回调（切入靠 activeTab/refreshTick，v15）
+    this.checkMonthRollover();
     this.loadStats();
   }
 
   onPageHide(): void {
-    // 页面切后台/跳详情页时停掉数字滚动，避免继续刷 @State
-    // （loadStats 里画环形图的 setTimeout 是匿名的、无 id，按原样保留）
+    this.stopCountAnimation(true);
+  }
+
+  /** 停数字滚动；snap=true 时把显示值落到目标值，避免冻在动画中间值显示错钱 */
+  private stopCountAnimation(snap: boolean): void {
     if (this.countTimer >= 0) {
       clearInterval(this.countTimer);
       this.countTimer = -1;
     }
+    if (snap) {
+      this.displayExpense = this.totalExpense;
+      this.displayIncome = this.totalIncome;
+    }
   }
 
-  /** 根据当前深浅模式更新 Canvas 使用的颜色值 */
-  private updateCanvasColor(): void {
-    try {
-      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      this.canvasRingBg = ctx.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ?
-        '#3A3A3C' : '#E0E0E0';
-    } catch (e) {
-      this.canvasRingBg = '#E0E0E0';
+  /** 当前月份键 YYYY-MM */
+  private currentMonthKey(): string {
+    const now: Date = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  }
+
+  /**
+   * v15 跨月跟随（area3 M9）：上次加载时看的是当月、且用户没手动选过别的周期，
+   * App 常驻跨月后切入统计页时把选择推进到新当月（年月日一并对齐今天）。
+   * 手动选过历史/未来周期则不打扰；loadStats 随后的 rebuildPickers 会保留新选择。
+   */
+  private checkMonthRollover(): void {
+    const nowKey: string = this.currentMonthKey();
+    if (this.lastCurrentMonthKey.length === 0 || this.lastCurrentMonthKey === nowKey ||
+      this.periodManuallyPicked) {
+      return;
+    }
+    let wasCurrent: boolean = false;
+    if (this.dimension === 'year') {
+      wasCurrent = this.selectedYear === this.lastCurrentMonthKey.substring(0, 4);
+    } else if (this.dimension === 'month') {
+      wasCurrent = this.selectedKey === this.lastCurrentMonthKey;
+    } else {
+      wasCurrent = this.selectedKey.substring(0, 7) === this.lastCurrentMonthKey;
+    }
+    if (!wasCurrent) {
+      return;
+    }
+    const now: Date = new Date();
+    this.selectedYear = `${now.getFullYear()}`;
+    this.selectedMonth = String(now.getMonth() + 1).padStart(2, '0');
+    this.selectedDay = String(now.getDate()).padStart(2, '0');
+    this.syncSelectedKey();
+  }
+
+  /** 手动选周期后更新跟随标记：选的正是当前周期则仍可跨月跟随，否则视为手动锁定 */
+  private updateManualPickFlag(): void {
+    const now: Date = new Date();
+    if (this.dimension === 'year') {
+      this.periodManuallyPicked = this.selectedYear !== `${now.getFullYear()}`;
+    } else if (this.dimension === 'month') {
+      this.periodManuallyPicked = this.selectedKey !== this.currentMonthKey();
+    } else {
+      const today: string =
+        `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      this.periodManuallyPicked = this.selectedKey !== today;
     }
   }
 
@@ -185,35 +245,48 @@ export struct StatsContent {
     return Array.from(seen).sort().reverse();
   }
 
-  /** 重建年/月/日三级下拉选项，并修正当前选中值 */
+  /**
+   * 重建年/月/日三级下拉选项，并修正当前选中值（v15 area4 M4 / area5 M12B）。
+   * 原则：只修正「无效」选择（为空、格式错、超出该月天数），绝不因所选周期暂时
+   * 无记录就静默跳到最新有记录周期——无记录周期照常显示空态。所选值不在记录
+   * 派生选项里时，把它并入选项（倒序），Select 显示与统计周期始终一致。
+   * 选择为空（首次进入）时默认当前年月日，而非最新有记录周期。
+   */
   private rebuildPickers(): void {
     const dates: string[] = this.collectDates();
+    const now: Date = new Date();
+    const curYear: string = `${now.getFullYear()}`;
+    const curMonth: string = String(now.getMonth() + 1).padStart(2, '0');
+    const curDay: string = String(now.getDate()).padStart(2, '0');
 
     // 年
     const yearSet: Set<string> = new Set<string>();
     for (const d of dates) {
       yearSet.add(d.substring(0, 4));
     }
-    this.yearKeys = Array.from(yearSet).sort().reverse();
-    if (this.yearKeys.indexOf(this.selectedYear) < 0) {
-      this.selectedYear = this.yearKeys.length > 0 ? this.yearKeys[0] : '';
+    if (!this.isValidYear(this.selectedYear)) {
+      this.selectedYear = curYear;
     }
+    yearSet.add(this.selectedYear);
+    this.yearKeys = Array.from(yearSet).sort().reverse();
     this.yearLabels = this.yearKeys.map((y: string): string => `${y}年`);
 
-    // 月（属于当前年）
+    // 月（属于当前年；保留所选月，即使该月无记录）
     const monthSet: Set<string> = new Set<string>();
     for (const d of dates) {
       if (d.substring(0, 4) === this.selectedYear) {
         monthSet.add(d.substring(5, 7));
       }
     }
-    this.monthKeys = Array.from(monthSet).sort().reverse();
-    if (this.monthKeys.indexOf(this.selectedMonth) < 0) {
-      this.selectedMonth = this.monthKeys.length > 0 ? this.monthKeys[0] : '01';
+    if (!this.isValidMonth(this.selectedMonth)) {
+      // 空/无效时：选的是今年则默认本月，否则默认该年 1 月（不跳最新有记录月）
+      this.selectedMonth = this.selectedYear === curYear ? curMonth : '01';
     }
+    monthSet.add(this.selectedMonth);
+    this.monthKeys = Array.from(monthSet).sort().reverse();
     this.monthLabels = this.monthKeys.map((m: string): string => `${parseInt(m)}月`);
 
-    // 日（属于当前年月）
+    // 日（属于当前年月；保留所选日，仅当超出该月天数时钳到月末）
     const daySet: Set<string> = new Set<string>();
     const ym: string = `${this.selectedYear}-${this.selectedMonth}`;
     for (const d of dates) {
@@ -221,10 +294,15 @@ export struct StatsContent {
         daySet.add(d.substring(8, 10));
       }
     }
-    this.dayKeys = Array.from(daySet).sort().reverse();
-    if (this.dayKeys.indexOf(this.selectedDay) < 0) {
-      this.selectedDay = this.dayKeys.length > 0 ? this.dayKeys[0] : '01';
+    if (!this.isValidDay(this.selectedDay)) {
+      this.selectedDay = ym === `${curYear}-${curMonth}` ? curDay : '01';
     }
+    const maxDay: number = this.daysInMonthOf(parseInt(this.selectedYear), parseInt(this.selectedMonth));
+    if (parseInt(this.selectedDay) > maxDay) {
+      this.selectedDay = String(maxDay).padStart(2, '0');
+    }
+    daySet.add(this.selectedDay);
+    this.dayKeys = Array.from(daySet).sort().reverse();
     this.dayLabels = this.dayKeys.map((d: string): string => `${parseInt(d)}日`);
 
     // 同步 Select 的按钮显示文字与展开高亮索引（$$ 双向绑定状态）
@@ -237,6 +315,26 @@ export struct StatsContent {
     const di: number = this.dayIndex();
     this.daySelectedIndex = di;
     this.dayValue = this.dayLabels.length > 0 ? this.dayLabels[di] : '';
+  }
+
+  private isValidYear(v: string): boolean {
+    return v.length === 4 && !Number.isNaN(parseInt(v));
+  }
+
+  private isValidMonth(v: string): boolean {
+    if (v.length !== 2) {
+      return false;
+    }
+    const m: number = parseInt(v);
+    return !Number.isNaN(m) && m >= 1 && m <= 12;
+  }
+
+  private isValidDay(v: string): boolean {
+    if (v.length !== 2) {
+      return false;
+    }
+    const d: number = parseInt(v);
+    return !Number.isNaN(d) && d >= 1 && d <= 31;
   }
 
   /** 根据年/月/日选择拼出统计周期前缀 */
@@ -267,19 +365,19 @@ export struct StatsContent {
     this.syncSelectedKey();
   }
 
-  /** 切换维度：下拉框数量随维度变化，并按新粒度清空更低层级的选择 */
+  /**
+   * 切换维度（v15 area4 M4）：保留年/月/日选择，不再清空低层级——
+   * 按日看 3 月 15 日切按月再切回，仍回到 3 月 15 日。rebuildPickers 只修正无效值。
+   * 同时 Scroll 回顶，避免对比卡增减后视口停在旧偏移（area4 L2）。
+   */
   private switchDimension(dim: StatDimension): void {
-    this.dimension = dim;
-    // 按年统计不再需要月/日；按月统计不再需要日。
-    // rebuildPickers 会为清空后的层级补上当前周期下的最新有效项。
-    if (dim === 'year') {
-      this.selectedMonth = '';
-      this.selectedDay = '';
-    } else if (dim === 'month') {
-      this.selectedDay = '';
+    if (this.dimension === dim) {
+      return;
     }
+    this.dimension = dim;
     this.rebuildPickers();
     this.syncSelectedKey();
+    this.statsScroller.scrollEdge(Edge.Top);
     this.loadStats();
   }
 
@@ -301,11 +399,10 @@ export struct StatsContent {
   private onYearSelected(index: number): void {
     if (index >= 0 && index < this.yearKeys.length) {
       this.selectedYear = this.yearKeys[index];
-      // 改年份 → 月份、日期联动清空（rebuildPickers 会取新年份下的最新有效项）
-      this.selectedMonth = '';
-      this.selectedDay = '';
+      // v15：保留月/日选择（该年月无记录则显示空态，不静默跳最新月，area5 M12B）
       this.rebuildPickers();
       this.syncSelectedKey();
+      this.updateManualPickFlag();
       this.loadStats();
     }
   }
@@ -313,10 +410,10 @@ export struct StatsContent {
   private onMonthSelected(index: number): void {
     if (index >= 0 && index < this.monthKeys.length) {
       this.selectedMonth = this.monthKeys[index];
-      // 改月份 → 日期联动清空（rebuildPickers 会取新月份下的最新有效项）
-      this.selectedDay = '';
+      // v15：保留日选择（超出该月天数时 rebuildPickers 钳到月末）
       this.rebuildPickers();
       this.syncSelectedKey();
+      this.updateManualPickFlag();
       this.loadStats();
     }
   }
@@ -325,21 +422,43 @@ export struct StatsContent {
     if (index >= 0 && index < this.dayKeys.length) {
       this.selectedDay = this.dayKeys[index];
       this.syncSelectedKey();
+      this.updateManualPickFlag();
       this.loadStats();
     }
   }
 
   /**
-   * 加载统计数据：按选中周期前缀过滤本地记录
+   * 外层切到统计页（index=1）时重新加载（v15 H1/H2：此前只重播旧数字动画）。
+   * loadStats 内含数字动画与 Canvas 重绘（定时器 + onReady 双触发）；
+   * 与 refreshTick 同拍触发时 loadSeq 守卫丢弃旧一轮，不会串数据。
+   * 切走时把动画落到目标值，避免回来看到冻结的中间值。
    */
-  /** 外层切到统计页（index=1）时重播数字滚动 */
   onActiveTabChanged(): void {
     if (this.activeTab === 1) {
-      this.animateNumbers();
+      this.checkMonthRollover();
+      this.statsDirty = false;
+      this.loadStats();
+    } else {
+      this.stopCountAnimation(true);
     }
   }
 
-  /** 数字滚动动画：总支出/总收入/结余从 0 缓动到目标值（easeOutCubic，约 700ms） */
+  /** v15：数据失效 tick 变化——在统计页立即重载，不在则置脏、切入时重载 */
+  onRefreshTickChanged(): void {
+    if (this.activeTab === 1) {
+      this.checkMonthRollover();
+      this.statsDirty = false;
+      this.loadStats();
+    } else {
+      this.statsDirty = true;
+    }
+  }
+
+  /**
+   * 数字滚动动画（v15 area5 M2）：从当前显示值缓动到目标值（easeOutCubic，约 700ms），
+   * 不再每次从 0 重播；目标未变（分币相等）直接落值、不播动画，
+   * 避免切 Tab/轮询刷新时总览与环心/排行最终值互相矛盾。
+   */
   private animateNumbers(): void {
     if (this.countTimer >= 0) {
       clearInterval(this.countTimer);
@@ -347,8 +466,14 @@ export struct StatsContent {
     }
     const targetExpense: number = this.totalExpense;
     const targetIncome: number = this.totalIncome;
-    this.displayExpense = 0;
-    this.displayIncome = 0;
+    const startExpense: number = this.displayExpense;
+    const startIncome: number = this.displayIncome;
+    if (Math.round(startExpense * 100) === Math.round(targetExpense * 100) &&
+      Math.round(startIncome * 100) === Math.round(targetIncome * 100)) {
+      this.displayExpense = targetExpense;
+      this.displayIncome = targetIncome;
+      return;
+    }
     const duration: number = 700;
     const stepMs: number = 16;
     const totalSteps: number = Math.max(1, Math.floor(duration / stepMs));
@@ -357,8 +482,8 @@ export struct StatsContent {
       step++;
       const progress: number = Math.min(step / totalSteps, 1);
       const eased: number = 1 - Math.pow(1 - progress, 3);
-      this.displayExpense = targetExpense * eased;
-      this.displayIncome = targetIncome * eased;
+      this.displayExpense = startExpense + (targetExpense - startExpense) * eased;
+      this.displayIncome = startIncome + (targetIncome - startIncome) * eased;
       if (step >= totalSteps) {
         clearInterval(this.countTimer);
         this.countTimer = -1;
@@ -369,6 +494,8 @@ export struct StatsContent {
   }
 
   async loadStats(): Promise<void> {
+    // 跨月跟随统一入口（切入/tick 已查过时此处为无操作：选择已是新当月）
+    this.checkMonthRollover();
     const seq: number = ++this.loadSeq;
     this.isLoading = true;
     try {
@@ -387,20 +514,24 @@ export struct StatsContent {
         : this.allRecords;
 
       this.periodTitle = this.keyLabel(prefix);
+      this.lastCurrentMonthKey = this.currentMonthKey();
+      this.statsDirty = false;
 
-      let income: number = 0;
-      let expense: number = 0;
+      // v15 area5 L1：整数分累加，与明细小计/结余框同口径，不再浮点直加差 0.01
+      let incomeCents: number = 0;
+      let expenseCents: number = 0;
       const expenseRecords: Record[] = [];
       for (const r of inPeriod) {
+        const cents: number = Math.round(r.amount * 100);
         if (r.type === 'income') {
-          income += r.amount;
+          incomeCents += cents;
         } else {
-          expense += r.amount;
+          expenseCents += cents;
           expenseRecords.push(r);
         }
       }
-      this.totalExpense = expense;
-      this.totalIncome = income;
+      this.totalExpense = expenseCents / 100;
+      this.totalIncome = incomeCents / 100;
       this.animateNumbers();
       this.categoryStatsPeriod = prefix;
       this.categoryStats = this.buildCategoryStats(expenseRecords);
@@ -428,26 +559,28 @@ export struct StatsContent {
    * 构建分类统计数据
    */
   private buildCategoryStats(records: Record[]): CategoryStat[] {
+    // v15 area5 L1：按整数分聚合，amount/percent 由分值换算
     const categoryMap: Map<string, number> = new Map();
-    let totalAll: number = 0;
+    let totalCents: number = 0;
 
     for (const record of records) {
+      const cents: number = Math.round(record.amount * 100);
       const current: number = categoryMap.get(record.category) || 0;
-      categoryMap.set(record.category, current + record.amount);
-      totalAll += record.amount;
+      categoryMap.set(record.category, current + cents);
+      totalCents += cents;
     }
 
     const stats: CategoryStat[] = [];
     const expenseCategories: CategoryItem[] = getCategoriesByType('expense');
 
-    categoryMap.forEach((amount: number, category: string) => {
+    categoryMap.forEach((cents: number, category: string) => {
       const catItem: CategoryItem | undefined = expenseCategories.find(c => c.name === category);
       const stat: CategoryStat = new CategoryStat();
       stat.name = category;
       stat.type = 'expense';
       stat.icon = catItem ? catItem.icon : '📋';
-      stat.amount = amount;
-      stat.percent = totalAll > 0 ? (amount / totalAll) * 100 : 0;
+      stat.amount = cents / 100;
+      stat.percent = totalCents > 0 ? (cents / totalCents) * 100 : 0;
       stats.push(stat);
     });
 
@@ -494,10 +627,14 @@ export struct StatsContent {
         t = new MonthTotal();
         totals.set(key, t);
       }
+      // v15 area5 L1：整数分累加，趋势/对比与总览同口径
+      const cents: number = Math.round(r.amount * 100);
       if (r.type === 'income') {
-        t.income += r.amount;
+        t.incomeCents += cents;
+        t.income = t.incomeCents / 100;
       } else {
-        t.expense += r.amount;
+        t.expenseCents += cents;
+        t.expense = t.expenseCents / 100;
       }
     }
     this.monthTotals = totals;
@@ -622,30 +759,26 @@ export struct StatsContent {
     const innerRadius: number = 85;
     const lineWidth: number = outerRadius - innerRadius;
 
+    // v15 area4 L7：空态 UI 显示占位卡、根本不挂 Canvas，旧的灰环+canvasRingBg
+    // 深浅色机制永远画不出来，整套删除；空数据时只清画布（定时器可能在空态触发）。
+    // 非空环色为固定 hex、深浅模式同色，切模式/切 Tab 由 loadStats+onReady 重绘即可。
+    ctx.clearRect(0, 0, 320, 320);
     if (this.categoryStats.length === 0) {
-      ctx.clearRect(0, 0, 320, 320);
-      ctx.beginPath();
-      ctx.arc(centerX, centerY, (outerRadius + innerRadius) / 2, 0, 2 * Math.PI);
-      ctx.strokeStyle = this.canvasRingBg;
-      ctx.lineWidth = lineWidth;
-      ctx.lineCap = 'round';
-      ctx.stroke();
       return;
     }
-
-    ctx.clearRect(0, 0, 320, 320);
     ctx.lineCap = 'round';
 
-    let totalAll: number = 0;
+    let totalCents: number = 0;
     for (const stat of this.categoryStats) {
-      totalAll += stat.amount;
+      totalCents += Math.round(stat.amount * 100);
     }
 
     let startAngle: number = -Math.PI / 2;
 
     for (let i: number = 0; i < this.categoryStats.length; i++) {
       const stat: CategoryStat = this.categoryStats[i];
-      const sweepAngle: number = totalAll > 0 ? (stat.amount / totalAll) * 2 * Math.PI : 0;
+      const sweepAngle: number = totalCents > 0 ?
+        (Math.round(stat.amount * 100) / totalCents) * 2 * Math.PI : 0;
 
       ctx.beginPath();
       ctx.arc(centerX, centerY, (outerRadius + innerRadius) / 2, startAngle, startAngle + sweepAngle);
@@ -701,7 +834,7 @@ export struct StatsContent {
       // 维度 + 周期选择器
       this.buildPeriodSelector();
 
-      Scroll() {
+      Scroll(this.statsScroller) {
         Column() {
           // 周期总览
           this.buildMonthlyOverview();
@@ -723,7 +856,9 @@ export struct StatsContent {
           // 底部留白，避免悬浮导航条（约 62vp）遮盖分类排行榜末项
           Blank().height(88);
         }
-        .width('100%');
+        .width('100%')
+        // v15 area4 L1 / area5 M12A：加载中把旧周期数据置灰，不冒充新周期
+        .opacity(this.isLoading ? 0.55 : 1);
       }
       .layoutWeight(1)
       .scrollBar(BarState.Off)
@@ -835,7 +970,7 @@ export struct StatsContent {
             .fontSize(12)
             .fontColor($r('app.color.text_on_dark_secondary'))
             .margin({ bottom: 4 });
-          Text('¥' + this.formatAmount(this.displayExpense))
+          Text(this.maskedAmount(this.displayExpense))
             .fontSize(24)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.expense_red'));
@@ -850,7 +985,7 @@ export struct StatsContent {
             .fontSize(12)
             .fontColor($r('app.color.text_on_dark_secondary'))
             .margin({ bottom: 4 });
-          Text('¥' + this.formatAmount(this.displayIncome))
+          Text(this.maskedAmount(this.displayIncome))
             .fontSize(24)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.income_green'));
@@ -865,7 +1000,7 @@ export struct StatsContent {
             .fontSize(12)
             .fontColor($r('app.color.text_on_dark_secondary'))
             .margin({ bottom: 4 });
-          Text('¥' + this.formatAmount(this.displayIncome - this.displayExpense))
+          Text(this.maskedAmount(this.displayIncome - this.displayExpense))
             .fontSize(24)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_on_dark'));
@@ -942,7 +1077,7 @@ export struct StatsContent {
             .fontSize(11)
             .fontColor($r('app.color.text_secondary'))
             .margin({ bottom: 2 });
-          Text('¥' + this.formatAmount(this.comparison.dailyAvgExpense))
+          Text(this.maskedAmount(this.comparison.dailyAvgExpense))
             .fontSize(16)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_primary'))
@@ -965,7 +1100,7 @@ export struct StatsContent {
           Text('按当前速度，月底预计支出 ')
             .fontSize(12)
             .fontColor($r('app.color.text_secondary'));
-          Text('¥' + this.formatAmount(this.comparison.forecastExpense))
+          Text(this.maskedAmount(this.comparison.forecastExpense))
             .fontSize(12)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_primary'));
@@ -993,10 +1128,18 @@ export struct StatsContent {
   buildTrendArea() {
     Column() {
       Row() {
-        Text('收支趋势')
-          .fontSize(16)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary'));
+        Column() {
+          Text('收支趋势')
+            .fontSize(16)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary'));
+          // v15 area5 L4：趋势恒锚定近 N 个月截至本月，不随所选周期走，标明口径防误读
+          Text(`近${this.trendWindow}个月 · 截至本月`)
+            .fontSize(11)
+            .fontColor($r('app.color.text_secondary'))
+            .margin({ top: 2 });
+        }
+        .alignItems(HorizontalAlign.Start);
 
         Blank();
 
@@ -1046,7 +1189,7 @@ export struct StatsContent {
 
         Blank();
 
-        Text(this.trendMax > 0 ? `最高 ¥${this.formatAmount(this.trendMax)}` : '')
+        Text(this.trendMax > 0 ? (this.hideAmount ? '最高 ¥ ****' : `最高 ¥${this.formatAmount(this.trendMax)}`) : '')
           .fontSize(11)
           .fontColor($r('app.color.text_secondary'));
       }
@@ -1069,7 +1212,10 @@ export struct StatsContent {
         Canvas(this.trendContext)
           .width(320)
           .height(160)
-          .backgroundColor(Color.Transparent);
+          .backgroundColor(Color.Transparent)
+          // v15 area4 M1 / area5 M15：节点在空/非空分支间销毁重建时，onReady 补绘，
+          // 不只靠 setTimeout 猜就绪时机（定时器保留，双触发）
+          .onReady(() => { this.drawTrendChart(); });
 
         // 月份标签（Canvas 下方，用 ArkUI Text 画，不走 Canvas 字体接口）
         Row() {
@@ -1080,7 +1226,7 @@ export struct StatsContent {
               .fontColor(p.isCurrent ? $r('app.color.accent_orange') : $r('app.color.text_secondary'))
               .layoutWeight(1)
               .textAlign(TextAlign.Center);
-          }, (p: MonthTrendPoint) => p.key);
+          }, (p: MonthTrendPoint) => p.key + (p.isCurrent ? '|current' : ''));
         }
         .width(320)
         .margin({ top: 2 });
@@ -1127,13 +1273,14 @@ export struct StatsContent {
           Canvas(this.ringContext)
             .width(320)
             .height(320)
-            .backgroundColor(Color.Transparent);
+            .backgroundColor(Color.Transparent)
+            .onReady(() => { this.drawRingChart(); });
 
           Column() {
             Text('总支出')
               .fontSize(12)
               .fontColor($r('app.color.text_secondary'));
-            Text('¥' + this.formatAmount(this.totalExpense))
+            Text(this.maskedAmount(this.totalExpense))
               .fontSize(20)
               .fontWeight(FontWeight.Bold)
               .fontColor($r('app.color.text_primary'))
@@ -1169,9 +1316,14 @@ export struct StatsContent {
         .padding({ left: 2 });
 
       Column() {
+        // v15 area1 K1 / area5 H1：key 带内容签名（仿 v14 分组 key），
+        // 切周期后同名行金额/占比/颜色/名次变化必重建，不残留上期值；
+        // hideAmount 入 key 保证遮罩切换时行内金额同步重建。
         ForEach(this.categoryStats, (stat: CategoryStat, index: number) => {
           this.buildRankItem(stat, index);
-        }, (stat: CategoryStat) => stat.name);
+        }, (stat: CategoryStat, index: number) =>
+          `${stat.name}|${stat.type}|${stat.icon}|${stat.amount.toFixed(2)}|` +
+          `${stat.percent.toFixed(1)}|${stat.color}|${index}|${this.hideAmount ? 'h' : 's'}`);
 
         if (this.categoryStats.length === 0) {
           Text(this.isLoading ? '加载中…' : '暂无数据')
@@ -1216,7 +1368,7 @@ export struct StatsContent {
 
           Blank();
 
-          Text('¥' + stat.amount.toFixed(2))
+          Text(this.hideAmount ? '¥ ****' : '¥' + stat.amount.toFixed(2))
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.text_primary'));
@@ -1258,6 +1410,11 @@ export struct StatsContent {
       const period: string = this.categoryStatsPeriod.length > 0 ? this.categoryStatsPeriod : this.selectedKey;
       this.onDrillDown(period, stat.name, stat.type);
     });
+  }
+
+  /** v15 area4 M2：隐藏金额时统一遮罩（与 Index 的 ¥ **** 一致）；占比/百分比照常显示 */
+  private maskedAmount(amount: number): string {
+    return this.hideAmount ? '¥ ****' : '¥' + this.formatAmount(amount);
   }
 
   /** 格式化金额（千分位） */

@@ -17,6 +17,9 @@ class ModeOption {
 @Component
 struct DarkModePage {
   @State selectedMode: string = 'system';
+  /** putColorMode 进行中：连点不同选项时串行化，避免乱序完成导致选中态与实际模式不一致（area5 L8） */
+  @State applying: boolean = false;
+  private selectSeq: number = 0;
   private options: ModeOption[] = [
     { label: '普通模式', desc: '始终使用浅色外观', mode: 'light' },
     { label: '深色模式', desc: '始终使用深色外观', mode: 'dark' },
@@ -28,34 +31,52 @@ struct DarkModePage {
     this.selectedMode = this.prefs.getColorModeSync();
   }
 
+  /** 从子页/后台返回时重读选中态（双击叠页时下层不再过期，area3 M5 本页侧） */
+  onPageShow(): void {
+    if (!this.applying) {
+      this.selectedMode = this.prefs.getColorModeSync();
+    }
+  }
+
   private async onSelect(mode: string): Promise<void> {
-    if (mode === this.selectedMode) {
+    if (mode === this.selectedMode || this.applying) {
       return;
     }
-    // 先持久化，成功后再应用 + 刷新选中态；持久化失败不应用、不改选中态
-    // 注意：putColorMode 失败时返回 false 而不是抛错，必须检查返回值
-    const saved: boolean = await this.prefs.putColorMode(mode);
-    if (!saved) {
-      promptAction.showToast({ message: '切换失败', duration: 1500 });
-      return;
-    }
-    this.selectedMode = mode;
-    const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    const appCtx: common.ApplicationContext = ctx.getApplicationContext();
+    const seq: number = ++this.selectSeq;
+    this.applying = true;
+    try {
+      // 先持久化，成功后再应用 + 刷新选中态；持久化失败不应用、不改选中态
+      // 注意：putColorMode 失败时返回 false 而不是抛错，必须检查返回值
+      const saved: boolean = await this.prefs.putColorMode(mode);
+      if (seq !== this.selectSeq) {
+        return;
+      }
+      if (!saved) {
+        promptAction.showToast({ message: '切换失败', duration: 1500 });
+        return;
+      }
+      this.selectedMode = mode;
+      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const appCtx: common.ApplicationContext = ctx.getApplicationContext();
 
-    switch (mode) {
-      case 'light':
-        appCtx.setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
-        break;
-      case 'dark':
-        appCtx.setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
-        break;
-      default:
-        appCtx.setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
-        break;
-    }
+      switch (mode) {
+        case 'light':
+          appCtx.setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
+          break;
+        case 'dark':
+          appCtx.setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
+          break;
+        default:
+          appCtx.setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
+          break;
+      }
 
-    promptAction.showToast({ message: '已切换', duration: 1000 });
+      promptAction.showToast({ message: '已切换', duration: 1000 });
+    } finally {
+      if (seq === this.selectSeq) {
+        this.applying = false;
+      }
+    }
   }
 
   build() {
@@ -113,6 +134,7 @@ struct DarkModePage {
             .width('100%')
             .padding({ left: 16, right: 16, top: 16, bottom: 16 });
           }
+          .opacity(this.applying ? 0.6 : 1)
           .onClick(() => { this.onSelect(option.mode); });
         }, (option: ModeOption) => option.mode);
       }

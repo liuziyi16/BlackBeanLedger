@@ -8,7 +8,7 @@ import { CategoryStore } from '../common/CategoryStore';
 export struct CategoryGrid {
   @Prop categories: CategoryItem[] = [];
   @Link selectedCategory: string;
-  /** 颜色版本号：保留字段（历史调用方仍传），ForEach key 已改为稳定 item.name，不再用它强制重建 */
+  /** 颜色版本号：并入 ForEach key，同步改色/改图标后强制重建（v15；本组件当前无调用方，防复活时踩 key 复用坑） */
   @Prop colorVersion: number = 0;
 
   build() {
@@ -18,7 +18,7 @@ export struct CategoryGrid {
           GridItem() {
             this.buildItem(item);
           }
-        }, (item: CategoryItem) => item.name)
+        }, (item: CategoryItem) => `${item.name}_${item.icon}_${item.label}_${this.colorVersion}`)
       }
       .columnsTemplate('1fr 1fr 1fr 1fr')
       .rowsGap(14)

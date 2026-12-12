@@ -106,13 +106,15 @@ struct Index {
   private countTimer: number = -1;
   /** 搜索防抖定时器（约 250ms，见 buildSearchBar 的 onChange） */
   private searchTimer: number = -1;
-  /** 最近一次 loadData 开始的时间戳：aboutToAppear 与 onPageShow 首秀连续触发时只加载一次 */
-  private lastLoadStartMs: number = 0;
   /** 统计卡片当前展示的年月（左右箭头切换） */
   @State statYear: number = 0;
   @State statMonth: number = 0;
-  /** 卡片金额是否隐藏（眼睛图标切换） */
-  @State hideAmount: boolean = false;
+  /**
+   * 卡片金额是否隐藏（眼睛图标切换）。
+   * v15：初始为 true —— 偏好异步恢复前先遮罩，避免开了隐藏的用户冷启动首帧露金额；
+   * 偏好读回后按存储值显示（没开隐藏的用户会看到极短暂的 **** 再揭开，可接受）。
+   */
+  @State hideAmount: boolean = true;
   /** 当前按下的记录卡片 id（-1 = 无）：按压态轻微缩放用，松手/取消时复位 */
   @State pressedRecordId: number = -1;
   /** 上方统计卡片是否折叠（控制行的折叠按钮常驻，保证可再次展开；v8 起持久化，重启后保持） */
@@ -136,11 +138,16 @@ struct Index {
   @State currentTabIndex: number = 0;
   /** 切到设置页时递增，驱动内嵌设置组件刷新同步状态等标签 */
   @State settingsRefreshTick: number = 0;
+  /**
+   * v15 统一数据失效版本号（失效中枢）：记账保存、分类 CRUD、同步拉到变更、
+   * 从路由页返回、深拉同步完成时递增。作为 refreshTick 传给统计/分类 Tab，
+   * 作为 detailVersion 传给记账弹窗，驱动它们重读数据，不再靠各自猜时机。
+   */
+  @State dataTick: number = 0;
   /** 导航点击沉浸光感：涟漪所在项 / 缩放 / 透明度 */
   @State navRippleIdx: number = -1;
   @State navRippleScale: number = 1;
   @State navRippleOpacity: number = 0;
-  @State private dataVersion: number = 0;
   /** 搜索关键词（金额 / 分类项目 / 明细 / 备注 / 日期） */
   @State searchText: string = '';
   @State searchMode: boolean = false;
@@ -160,7 +167,6 @@ struct Index {
   @State filterType: string = '';
   /** 统计下钻带来的分类（''=不限），与关键词独立，避免互相覆盖 */
   @State filterCategory: string = '';
-  @State filterCategoryLabel: string = '';
   /** 明细页日期三级筛选：''=全部 */
   @State filterYear: string = '';
   @State filterMonth: string = '';
@@ -195,6 +201,36 @@ struct Index {
   private tabsController: TabsController = new TabsController();
   private tabTitles: string[] = ['明细', '统计'];
   private pollTimer: number = -1;
+  /** loadData / loadMonthStats 序号守卫（仿 StatsPage.loadSeq）：只接受最后一次的结果 */
+  private loadSeq: number = 0;
+  private monthStatsSeq: number = 0;
+  /** 首秀标记：aboutToAppear 已 loadData，首次 onPageShow 不重复加载；之后每次返回都刷新 */
+  private firstShowDone: boolean = false;
+  /** 页面是否在前台可见（延时滚动等回调执行前检查，避免在详情页下滚动列表） */
+  private pageVisible: boolean = false;
+  /** 明细列表已过期（分类 CRUD 等）：切回明细 Tab 时补 loadData，保留筛选/月份/滚动语义 */
+  private listDirty: boolean = false;
+  /** 同步完成监听（注册给 SyncService，aboutToDisappear 时注销；保存同一引用才能 remove） */
+  private syncListener: () => void = (): void => {};
+  private syncListenerRegistered: boolean = false;
+  /** 偏好恢复状态：prefsLoaded 前用户已手动切换的开关不被恢复值覆盖 */
+  private prefsLoaded: boolean = false;
+  private hideAmountTouched: boolean = false;
+  private topCollapsedTouched: boolean = false;
+  /**
+   * 跨月跟随：statMonthPinned=false 表示结余框在「跟随当前月」，
+   * followedYear/followedMonth 是它当前跟随到的年月；App 常驻跨月后自动前进。
+   * 用户用箭头/日期跳转切到非当前月即 pinned（不跟随），切回当前月恢复跟随。
+   */
+  private statMonthPinned: boolean = false;
+  private followedYear: number = 0;
+  private followedMonth: number = 0;
+  /** 双击防护：记录行跳转中 / 记账弹窗打开中（onPageShow 与弹窗关闭时复位） */
+  private navigating: boolean = false;
+  private addDialogOpening: boolean = false;
+  /** 下拉刷新重入守卫 + isRefreshing 复位定时器 id（新一轮开始时清掉旧定时器） */
+  private refreshInFlight: boolean = false;
+  private refreshResetTimer: number = -1;
   /** 全量记录缓存 —— 搜索只做内存过滤，不重复查库 */
   private allRecords: Record[] = [];
   /** 与 LazyForEach 分组一一对应的日期键，用于 scrollToIndex 定位 */
@@ -251,17 +287,20 @@ struct Index {
   });
 
   aboutToAppear(): void {
-    this.addDialogController = new CustomDialogController({
-      builder: AddRecordDialog({
-        onSaved: () => {
-          this.onRecordSaved();
-        }
-      }),
-      autoCancel: true,
-      alignment: DialogAlignment.Bottom,
-      customStyle: true,
-      cornerRadius: 24
-    });
+    this.pageVisible = true;
+    // v15：注册同步完成监听——任何路径的同步（冷启动/保存后静默/设置页手动/轮询）
+    // 只要改动了本地数据或分类，就通知这里刷新列表并递增 dataTick 驱动其他 Tab。
+    // 旧监听先注销，避免 aboutToAppear 重入时叠加。
+    if (this.syncListenerRegistered) {
+      SyncService.getInstance().removeSyncListener(this.syncListener);
+    }
+    this.syncListener = (): void => {
+      this.onSyncDataChanged();
+    };
+    SyncService.getInstance().addSyncListener(this.syncListener);
+    this.syncListenerRegistered = true;
+    // 记账弹窗不在这里建控制器：每次打开前重建（见 openAddRecordDialog），
+    // 与日期/多选弹窗一致，避免取消后重开残留草稿、分类选项过期。
     this.dateDialogController = new CustomDialogController({
       builder: DatePickDialog({
         initial: this.selectedDate.length > 0 ? this.toDate(this.selectedDate) : new Date(),
@@ -279,21 +318,67 @@ struct Index {
   }
 
   onPageShow(): void {
-    // aboutToAppear 刚调过 loadData（1 秒内）就不再重复加载；超过 1 秒才补一次
-    // （首次进页面时 aboutToAppear 与 onPageShow 连续触发，靠 lastLoadStartMs 去重）
-    if (Date.now() - this.lastLoadStartMs >= 1000) {
-      this.loadData();
+    this.pageVisible = true;
+    // 复位瞬时状态：进详情时 Up 可能未送达（卡片保持缩放）、双击防护标记、导航涟漪中间态
+    this.pressedRecordId = -1;
+    this.isPulling = false;
+    this.pullStartTime = 0;
+    this.pullStartY = 0;
+    this.pullMaxDelta = 0;
+    this.pullLastMoveTime = 0;
+    this.navigating = false;
+    this.addDialogOpening = false;
+    this.navRippleIdx = -1;
+    this.navRippleScale = 1;
+    this.navRippleOpacity = 0;
+    // 同步横幅恢复：成功/失败横幅的自动隐藏定时器在 onPageHide 被清，回来直接收起，
+    // 避免绿色横幅常驻；「拉取中」若已无刷新在跑也是过期状态，一并收起。
+    if (this.syncBannerKind === 2 || this.syncBannerKind === 3 ||
+      (this.syncBannerKind === 1 && !this.refreshInFlight)) {
+      this.syncBannerKind = 0;
+      this.syncBannerText = '';
+    }
+    // 搜索防抖在 onPageHide 被清：输入框有词但未生效时，本次 loadData 会按当前词过滤；
+    // 先清掉残留定时器避免它之后再补一刀，并记下待生效标记用于回顶。
+    const pendingSearch: boolean =
+      this.searchText.trim().toLowerCase() !== this.appliedSearchText;
+    if (this.searchTimer >= 0) {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = -1;
+    }
+    if (pendingSearch) {
+      this.selectedDate = '';
+    }
+    if (!this.firstShowDone) {
+      // 首秀：aboutToAppear 刚调过 loadData，不重复加载（旧版 1 秒去重会误伤
+      // 「下拉刷新后立刻进详情删记录再返回」等快速往返，故改为只认首秀）
+      this.firstShowDone = true;
+      if (pendingSearch) {
+        this.applyFilter(true);
+      }
+    } else {
+      // 从路由页返回（详情编辑/删除、同步设置改配置、深色模式等）：
+      // 递增失效版本驱动统计/分类 Tab，设置标签也刷新，全量重读明细。
+      this.dataTick++;
+      this.settingsRefreshTick++;
+      this.loadData().then(() => {
+        if (pendingSearch && this.pageVisible && this.resultCount > 0) {
+          this.listScroller.scrollToIndex(0, false, ScrollAlign.START);
+        }
+      }).catch(() => {
+        // loadData 内部已记录错误，这里只防未捕获的 Promise 拒绝
+      });
     }
     this.startPoll();
   }
 
   onPageHide(): void {
+    this.pageVisible = false;
     this.stopPoll();
-    // 停掉数字滚动、同步横幅自动隐藏与搜索防抖，避免切后台/跳详情页后继续刷 @State
-    if (this.countTimer >= 0) {
-      clearInterval(this.countTimer);
-      this.countTimer = -1;
-    }
+    // 停掉数字滚动前先把显示值落到目标值，避免返回时结余冻在动画中间值（显示错钱）；
+    // 同步横幅/搜索防抖定时器照常清，恢复逻辑在 onPageShow（收横幅、补搜索）。
+    this.snapAnimToTargets();
+    this.pressedRecordId = -1;
     if (this.syncBannerTimer >= 0) {
       clearTimeout(this.syncBannerTimer);
       this.syncBannerTimer = -1;
@@ -303,6 +388,52 @@ struct Index {
       this.searchTimer = -1;
     }
     this.isPulling = false;
+  }
+
+  aboutToDisappear(): void {
+    this.pageVisible = false;
+    this.stopPoll();
+    if (this.syncListenerRegistered) {
+      SyncService.getInstance().removeSyncListener(this.syncListener);
+      this.syncListenerRegistered = false;
+    }
+    this.snapAnimToTargets();
+    if (this.searchTimer >= 0) {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = -1;
+    }
+    if (this.syncBannerTimer >= 0) {
+      clearTimeout(this.syncBannerTimer);
+      this.syncBannerTimer = -1;
+    }
+    if (this.refreshResetTimer >= 0) {
+      clearTimeout(this.refreshResetTimer);
+      this.refreshResetTimer = -1;
+    }
+  }
+
+  /**
+   * 同步完成且改动了本地数据/分类（SyncService 监听回调）：
+   * 递增失效版本（统计/分类 Tab 随 refreshTick 重读）+ 明细全量重读。
+   * 多轮同步连发时靠 loadData 序号守卫合并，只有最后一轮结果落 UI。
+   */
+  private onSyncDataChanged(): void {
+    this.dataTick++;
+    this.listDirty = true;
+    this.loadData();
+  }
+
+  /**
+   * 分类页 CRUD 完成回调：递增失效版本 + 标记明细过期。
+   * 正在明细 Tab 时立即重读；否则等切回明细 Tab 时补 loadData
+   * （loadData 保留筛选/搜索/月份状态，只换数据）。
+   */
+  private onCategoryDataChanged(): void {
+    this.dataTick++;
+    this.listDirty = true;
+    if (this.currentTabIndex === 0) {
+      this.loadData();
+    }
   }
 
   /**
@@ -334,16 +465,28 @@ struct Index {
     try {
       const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
       this.settingsStore = await preferences.getPreferences(ctx, 'app_settings');
-      this.hideAmount = (this.settingsStore.getSync('hide_amount', false) as boolean) ?? false;
-      this.isTopCollapsed = (this.settingsStore.getSync('hero_collapsed', false) as boolean) ?? false;
+      // 用户已在恢复完成前手动切换过的开关，以用户操作为准，不被存储值覆盖；
+      // 当时 settingsStore 还没就绪、没能落盘，这里补写一次。
+      if (this.hideAmountTouched) {
+        this.persistHideAmount();
+      } else {
+        this.hideAmount = (this.settingsStore.getSync('hide_amount', false) as boolean) ?? false;
+      }
+      if (this.topCollapsedTouched) {
+        this.persistTopCollapsed();
+      } else {
+        this.isTopCollapsed = (this.settingsStore.getSync('hero_collapsed', false) as boolean) ?? false;
+      }
     } catch (e) {
-      // 偏好读取失败不影响首页展示
+      // 偏好读取失败：未手动切换时揭开金额（回到默认显示），不让页面永久遮罩
+      if (!this.hideAmountTouched) {
+        this.hideAmount = false;
+      }
     }
+    this.prefsLoaded = true;
   }
 
-  /** 切换隐藏金额开关并持久化 */
-  private toggleHideAmount(): void {
-    this.hideAmount = !this.hideAmount;
+  private persistHideAmount(): void {
     this.settingsStore?.put('hide_amount', this.hideAmount).then(() => {
       this.settingsStore?.flush();
     }).catch(() => {
@@ -351,14 +494,31 @@ struct Index {
     });
   }
 
-  /** 折叠/展开结余框并持久化（v8：折叠态下次打开仍保持，列表空间最大） */
-  private toggleTopCollapsed(): void {
-    this.isTopCollapsed = !this.isTopCollapsed;
+  private persistTopCollapsed(): void {
     this.settingsStore?.put('hero_collapsed', this.isTopCollapsed).then(() => {
       this.settingsStore?.flush();
     }).catch(() => {
       // 写入失败不影响本次切换
     });
+  }
+
+  /** 切换隐藏金额开关并持久化 */
+  private toggleHideAmount(): void {
+    this.hideAmountTouched = true;
+    this.hideAmount = !this.hideAmount;
+    // 偏好未恢复完时 settingsStore 可能为 null，loadLocalPrefs 会在就绪后补写
+    if (this.prefsLoaded) {
+      this.persistHideAmount();
+    }
+  }
+
+  /** 折叠/展开结余框并持久化（v8：折叠态下次打开仍保持，列表空间最大） */
+  private toggleTopCollapsed(): void {
+    this.topCollapsedTouched = true;
+    this.isTopCollapsed = !this.isTopCollapsed;
+    if (this.prefsLoaded) {
+      this.persistTopCollapsed();
+    }
   }
 
   /** 预算已用百分比（0-100，向下取整；未设置预算返回 0） */
@@ -374,12 +534,37 @@ struct Index {
     return Math.max(0, this.monthlyBudget - this.monthlyExpense);
   }
 
+  /** 结余框当前展示的是否就是本月（预算行只在本月显示，避免拿本月预算比往月支出） */
+  private isCurrentStatMonth(): boolean {
+    const now = DateUtil.getCurrentYearMonth();
+    return this.statYear === now.year && this.statMonth === now.month;
+  }
+
+  /** 预算行是否渲染：设了预算且正在看本月（卡片高度与此保持一致） */
+  private showBudgetRow(): boolean {
+    return this.monthlyBudget > 0 && this.isCurrentStatMonth();
+  }
+
   async onRecordSaved(): Promise<void> {
+    this.dataTick++;
     await this.loadData();
   }
 
+  /** 把滚动动画显示值直接落到目标值并停表（页面隐藏/销毁时防冻结在中间值） */
+  private snapAnimToTargets(): void {
+    if (this.countTimer >= 0) {
+      clearInterval(this.countTimer);
+      this.countTimer = -1;
+    }
+    this.animBalance = this.monthlyBalance;
+    this.animIncome = this.monthlyIncome;
+    this.animExpense = this.monthlyExpense;
+  }
+
   /**
-   * 统计卡片数字滚动动画：从 0 缓动到目标值（easeOutCubic，约 700ms）。
+   * 统计卡片数字滚动动画：从当前显示值缓动到目标值（easeOutCubic，约 700ms）。
+   * v15：不再每次从 0 重播（轮询/保存刷新时与预算条等最终值互相矛盾、瞥一眼读到错钱）；
+   * 目标与显示值相同则不播。首次加载显示值为 0，自然呈现从 0 滚入。
    * 用 setInterval 逐帧更新 @State，避免 animateTo 对纯数字 Text 不生效的问题。
    */
   private animateCardNumbers(): void {
@@ -390,9 +575,13 @@ struct Index {
     const targetBalance: number = this.monthlyBalance;
     const targetIncome: number = this.monthlyIncome;
     const targetExpense: number = this.monthlyExpense;
-    this.animBalance = 0;
-    this.animIncome = 0;
-    this.animExpense = 0;
+    const startBalance: number = this.animBalance;
+    const startIncome: number = this.animIncome;
+    const startExpense: number = this.animExpense;
+    if (startBalance === targetBalance && startIncome === targetIncome &&
+      startExpense === targetExpense) {
+      return;
+    }
     const duration: number = 700;
     const stepMs: number = 16;
     const totalSteps: number = Math.max(1, Math.floor(duration / stepMs));
@@ -401,9 +590,9 @@ struct Index {
       step++;
       const progress: number = Math.min(step / totalSteps, 1);
       const eased: number = 1 - Math.pow(1 - progress, 3);
-      this.animBalance = targetBalance * eased;
-      this.animIncome = targetIncome * eased;
-      this.animExpense = targetExpense * eased;
+      this.animBalance = startBalance + (targetBalance - startBalance) * eased;
+      this.animIncome = startIncome + (targetIncome - startIncome) * eased;
+      this.animExpense = startExpense + (targetExpense - startExpense) * eased;
       if (step >= totalSteps) {
         clearInterval(this.countTimer);
         this.countTimer = -1;
@@ -414,22 +603,88 @@ struct Index {
     }, stepMs);
   }
 
-  /** 按指定年月刷新统计卡片（左右箭头切月时调用） */
+  private statMonthTitle(year: number, month: number): string {
+    return `${year}年${String(month).padStart(2, '0')}月`;
+  }
+
+  /**
+   * 按指定年月刷新统计卡片（左右箭头切月时调用）。
+   * v15 序号守卫：连点切月/与 loadData 撞车时乱序返回的旧结果直接丢弃，
+   * 且写入前校验 (year, month) 仍是当前展示月份，标题与金额永不错月。
+   */
   async loadMonthStats(year: number, month: number): Promise<void> {
+    const seq: number = ++this.monthStatsSeq;
     try {
       const stats = await this.db.getMonthStats(year, month);
+      if (seq !== this.monthStatsSeq) {
+        return;
+      }
+      if (year !== this.statYear || month !== this.statMonth) {
+        return;
+      }
       this.monthlyIncome = stats.totalIncome;
       this.monthlyExpense = stats.totalExpense;
       this.monthlyBalance = this.monthlyIncome - this.monthlyExpense;
-      this.monthTitle = `${year}年${String(month).padStart(2, '0')}月`;
+      this.monthTitle = this.statMonthTitle(year, month);
       this.animateCardNumbers();
     } catch (err) {
-      console.error(`月度统计加载失败: ${JSON.stringify(err)}`);
+      if (seq === this.monthStatsSeq) {
+        console.error(`月度统计加载失败: ${JSON.stringify(err)}`);
+      }
     }
   }
 
-  /** 统计卡片切换月份：delta = -1 上个月 / +1 下个月 */
+  /**
+   * 记录用户手动选定的展示月份与跨月跟随状态：
+   * 选到当前月 → 恢复跟随（之后跨月自动前进）；选到其他月 → pinned，不跟随。
+   */
+  private noteManualStatMonth(year: number, month: number): void {
+    const now = DateUtil.getCurrentYearMonth();
+    if (year === now.year && month === now.month) {
+      this.statMonthPinned = false;
+      this.followedYear = now.year;
+      this.followedMonth = now.month;
+    } else {
+      this.statMonthPinned = true;
+    }
+  }
+
+  /**
+   * 跨月检查（onPageShow 经 loadData、切回明细 Tab 时调用）：
+   * 结余框在跟随当前月且月份已滚动时前进到新当前月；pinned 的月份恰好
+   * 变成当前月时恢复跟随。返回展示月份是否被推进（调用方决定是否重读月统计）。
+   */
+  private checkMonthRollover(): boolean {
+    if (this.statYear === 0 || this.statMonth === 0) {
+      return false;
+    }
+    const now = DateUtil.getCurrentYearMonth();
+    if (this.statMonthPinned) {
+      if (this.statYear === now.year && this.statMonth === now.month) {
+        this.statMonthPinned = false;
+        this.followedYear = now.year;
+        this.followedMonth = now.month;
+      }
+      return false;
+    }
+    if (this.statYear === this.followedYear && this.statMonth === this.followedMonth &&
+      (now.year !== this.followedYear || now.month !== this.followedMonth)) {
+      this.statYear = now.year;
+      this.statMonth = now.month;
+      this.followedYear = now.year;
+      this.followedMonth = now.month;
+      this.monthTitle = this.statMonthTitle(now.year, now.month);
+      this.selectedDate = '';
+      return true;
+    }
+    return false;
+  }
+
+  /** 统计卡片切换月份：delta = -1 上个月 / +1 下个月（搜索态箭头禁用，列表不按展示月过滤） */
   private changeStatMonth(delta: number): void {
+    if (this.searchMode) {
+      return;
+    }
     let y: number = this.statYear;
     let m: number = this.statMonth + delta;
     if (m < 1) {
@@ -441,39 +696,73 @@ struct Index {
     }
     this.statYear = y;
     this.statMonth = m;
+    this.monthTitle = this.statMonthTitle(y, m);
+    this.selectedDate = '';
+    this.noteManualStatMonth(y, m);
     this.loadMonthStats(y, m);
   }
 
-  /** 加载统计数据与记录列表 */
+  /**
+   * 加载统计数据与记录列表。保留全部筛选/搜索/展示月份状态，只换数据。
+   * v15 序号守卫：轮询、保存、同步监听、返回页面多路并发时只有最后一轮落 UI，
+   * 旧一轮的 getAllRecords 晚返回不会把列表打回旧状态。
+   */
   async loadData(): Promise<void> {
-    // 记录本次加载开始时间，供 onPageShow 去重（首秀时 aboutToAppear 与 onPageShow 连续触发只加载一次）
-    this.lastLoadStartMs = Date.now();
+    const seq: number = ++this.loadSeq;
+    const tickAtStart: number = this.dataTick;
     try {
-      // 首次加载才用当前年月初始化；之后保留用户用箭头切到的月份，
-      // 避免轮询/保存/切页签回来把月份打回当月
+      // 首次加载才用当前年月初始化（并进入跨月跟随）；之后保留用户切到的月份，
+      // 避免轮询/保存/切页签回来把月份打回当月——除非跟随状态下月份已滚动
       if (this.statYear === 0 || this.statMonth === 0) {
         const currentYM = DateUtil.getCurrentYearMonth();
         this.statYear = currentYM.year;
         this.statMonth = currentYM.month;
+        this.monthTitle = this.statMonthTitle(currentYM.year, currentYM.month);
+        this.statMonthPinned = false;
+        this.followedYear = currentYM.year;
+        this.followedMonth = currentYM.month;
+      } else {
+        this.checkMonthRollover();
       }
       await this.loadMonthStats(this.statYear, this.statMonth);
+      if (seq !== this.loadSeq) {
+        return;
+      }
       // 预算随首页数据一起刷新（未设置时为 0，卡片不显示预算条）
       this.monthlyBudget = BudgetPreferences.getInstance().getBudgetSync();
 
-      this.allRecords = await this.db.getAllRecords();
+      const records: Record[] = await this.db.getAllRecords();
+      if (seq !== this.loadSeq) {
+        return;
+      }
+      this.allRecords = records;
       this.refreshDatePickers();
       this.rebuildDetailFilterOptions();
       this.rebuildProjectOptions();
       this.rebuildDetailOptions();
       this.updateFilterSummaries();
       this.applyFilter();
+      // 加载期间又有失效事件（dataTick 变化）时保留 dirty，
+      // 切回明细 Tab 时还会再补一轮，不把那次变更吞掉
+      if (this.dataTick === tickAtStart) {
+        this.listDirty = false;
+      }
     } catch (err) {
-      console.error(`首页数据加载失败: ${JSON.stringify(err)}`);
+      if (seq === this.loadSeq) {
+        console.error(`首页数据加载失败: ${JSON.stringify(err)}`);
+      }
     }
   }
 
-  /** 按当前搜索词 + 组合筛选条件过滤 → 分组 → 刷新列表（不查库，纯内存） */
-  private applyFilter(): void {
+  /**
+   * 按当前搜索词 + 组合筛选条件过滤 → 分组 → 刷新列表（不查库，纯内存）。
+   * userInitiated=true 表示用户刚改了筛选/搜索条件：清掉日期定位高亮并回顶，
+   * 避免深滚后结果缩短停在空白区；数据刷新类（轮询/同步/loadData）保持滚动位置。
+   */
+  private applyFilter(userInitiated: boolean = false): void {
+    if (userInitiated) {
+      this.selectedDate = '';
+    }
     const q: string = this.searchText.trim().toLowerCase();
     let list: Record[] = this.allRecords;
     // 时间范围：date 以 filterDatePrefix 开头
@@ -514,8 +803,15 @@ struct Index {
     this.appliedSearchText = q;
     this.filterSubtotal = this.calcFilterSubtotal(list);
     this.dataSource.setData(groups);
-    this.dataVersion++;
     this.isEmpty = groups.length === 0;
+    if (userInitiated && groups.length > 0) {
+      // 下一帧再滚，等 LazyForEach 换完数据源；页面已隐藏则不滚（返回时位置不跳）
+      setTimeout(() => {
+        if (this.pageVisible) {
+          this.listScroller.scrollToIndex(0, false, ScrollAlign.START);
+        }
+      }, 80);
+    }
   }
 
   /** 筛选/搜索是否激活：有（已生效的）关键词或任一筛选条件即激活，小计条随之显示 */
@@ -659,7 +955,10 @@ struct Index {
     for (const r of group.records) {
       parts.push(JSON.stringify([r.id, r.amount, r.type, r.category, r.detail, r.note, r.date]));
     }
-    return group.datePart + '#' + parts.join(';');
+    // 明细胶囊色来自 CategoryStore 服务端下发色，不在记录字段里：
+    // 把颜色版本号编进 key，同步改色后分组强制重建、胶囊换新色
+    return group.datePart + '#c' + CategoryStore.getInstance().getColorVersion() +
+      '#' + parts.join(';');
   }
 
   /** 显示同步状态栏；autoHideMs>0 时到期自动隐藏（成功/失败用，拉取中常驻直到被覆盖） */
@@ -681,6 +980,15 @@ struct Index {
 
   /** 下拉刷新：轻拉只刷本地数据；大幅下拉并保持≥2秒则立即同步服务端 */
   async onRefresh(): Promise<void> {
+    // 重入守卫：上一轮未完成时再次触发直接忽略（刷新指示由上一轮 finally 收起）
+    if (this.refreshInFlight) {
+      return;
+    }
+    this.refreshInFlight = true;
+    if (this.refreshResetTimer >= 0) {
+      clearTimeout(this.refreshResetTimer);
+      this.refreshResetTimer = -1;
+    }
     this.isRefreshing = true;
     // 静止时长 = 松手时刻 - 最后一次手指移动；大幅下拉(≥100px)且停住≥2秒才算深拉
     const stillMs: number = Date.now() - this.pullLastMoveTime;
@@ -692,11 +1000,15 @@ struct Index {
         this.showSyncBanner(1, '🔄 正在拉取服务端数据…', 0);
         const r = await SyncService.getInstance().quickSync();
         if (r.ok) {
-          // 成功：展示推送/拉取条数，4 秒后自动收起
+          // 成功：展示推送/拉取条数，4 秒后自动收起；递增失效版本驱动统计/分类 Tab
+          this.dataTick++;
           const skipText: string = r.skipped > 0 ? `，跳过 ${r.skipped} 条` : '';
           const okText: string = '✅ 同步完成：推送 ' + r.pushed + ' 条，拉取 ' +
             r.pulled + ' 条' + skipText;
           this.showSyncBanner(2, okText, 4000);
+        } else if (r.message.indexOf('同步进行中') >= 0) {
+          // 已有同步在跑（保存后静默同步/轮询）：不是失败，完成时监听会刷新界面
+          this.showSyncBanner(1, '🔄 同步进行中，完成后自动刷新', 4000);
         } else {
           this.showSyncBanner(3, `⚠️ 同步未完成：${r.message}`, 6000);
         }
@@ -715,7 +1027,13 @@ struct Index {
       this.pullMaxDelta = 0;
       this.pullLastMoveTime = 0;
       this.isPulling = false;
-      setTimeout(() => {
+      this.refreshInFlight = false;
+      // 复位定时器存 id：下一轮刷新开始时会清掉它，不会提前关掉新一轮的刷新指示
+      if (this.refreshResetTimer >= 0) {
+        clearTimeout(this.refreshResetTimer);
+      }
+      this.refreshResetTimer = setTimeout(() => {
+        this.refreshResetTimer = -1;
         this.isRefreshing = false;
       }, 400);
     }
@@ -758,23 +1076,73 @@ struct Index {
     if (this.statYear !== y || this.statMonth !== m) {
       this.statYear = y;
       this.statMonth = m;
+      this.monthTitle = this.statMonthTitle(y, m);
+      this.noteManualStatMonth(y, m);
       this.loadMonthStats(y, m);
     }
     const idx: number = this.groupDateParts.indexOf(key);
     if (idx >= 0) {
       this.selectedDate = key;
-      // 分组头高亮依赖 key 变化，滚动放到下一帧更可靠
+      // 滚动放到下一帧更可靠；执行时按日期键重算下标，
+      // 80ms 内轮询/改筛选换了分组也不会滚到错误位置
       setTimeout(() => {
-        this.listScroller.scrollToIndex(idx, true, ScrollAlign.START);
+        const freshIdx: number = this.groupDateParts.indexOf(key);
+        if (freshIdx >= 0 && this.pageVisible) {
+          this.listScroller.scrollToIndex(freshIdx, true, ScrollAlign.START);
+        }
       }, 80);
       promptAction.showToast({ message: `已定位到 ${DateUtil.formatDateDisplay(key)}`, duration: 1500 });
     } else {
       this.selectedDate = '';
+      // 区分「那天真没记录」与「有记录但被当前筛选/搜索挡住」，别误报没有记账
+      let existsInAll: boolean = false;
+      for (const r of this.allRecords) {
+        if (DateUtil.extractDatePart(r.date) === key) {
+          existsInAll = true;
+          break;
+        }
+      }
       promptAction.showToast({
-        message: `${DateUtil.formatDateDisplay(key)} 没有记账记录`,
+        message: existsInAll ?
+          `${DateUtil.formatDateDisplay(key)} 有记录，但不在当前筛选结果中` :
+          `${DateUtil.formatDateDisplay(key)} 没有记账记录`,
         duration: 2000
       });
     }
+  }
+
+  /**
+   * 打开记账弹窗：每次打开前重建控制器（与日期/多选弹窗一致）。
+   * 重建保证表单是全新实例——点弹窗外关闭（autoCancel 绕过放弃确认）后
+   * 重开不会残留金额/备注/旧日期草稿；detailVersion 传当前 dataTick，
+   * 分类/明细选项按最新数据加载。双击防护靠 addDialogOpening，
+   * 在弹窗关闭（保存/取消按钮/autoCancel）与 onPageShow 时复位。
+   */
+  private openAddRecordDialog(): void {
+    if (this.addDialogOpening) {
+      return;
+    }
+    this.addDialogOpening = true;
+    this.addDialogController = new CustomDialogController({
+      builder: AddRecordDialog({
+        detailVersion: this.dataTick,
+        onSaved: () => {
+          this.onRecordSaved();
+        },
+        onClosed: () => {
+          this.addDialogOpening = false;
+        }
+      }),
+      autoCancel: true,
+      cancel: () => {
+        // 点弹窗外/下滑关闭：草稿随控制器重建丢弃，这里只复位双击防护
+        this.addDialogOpening = false;
+      },
+      alignment: DialogAlignment.Bottom,
+      customStyle: true,
+      cornerRadius: 24
+    });
+    this.addDialogController.open();
   }
 
   build() {
@@ -867,9 +1235,18 @@ struct Index {
                         }
                       })
                       .onClick(() => {
+                        // 双击防护：跳转完成前忽略重复点击，避免叠两个详情页；
+                        // navigating 在返回本页 onPageShow 时复位，跳转失败立即复位
+                        if (this.navigating) {
+                          return;
+                        }
+                        this.navigating = true;
+                        this.pressedRecordId = -1;
                         router.pushUrl({
                           url: 'pages/RecordDetailPage',
                           params: { id: record.id }
+                        }).catch(() => {
+                          this.navigating = false;
                         });
                       })
                     }, (record: Record) => record.id.toString())
@@ -935,6 +1312,8 @@ struct Index {
       TabContent() {
         StatsContent({
           activeTab: this.currentTabIndex,
+          refreshTick: this.dataTick,
+          hideAmount: this.hideAmount,
           onDrillDown: (period: string, category: string, type: string): void => {
             this.handleDrillDown(period, category, type);
           }
@@ -944,7 +1323,13 @@ struct Index {
 
       // Tab 2: 分类维护（项目 / 明细的增删改，在统计之后、设置之前）
       TabContent() {
-        CategoryAdminContent()
+        CategoryAdminContent({
+          activeTab: this.currentTabIndex,
+          refreshTick: this.dataTick,
+          onDataChanged: (): void => {
+            this.onCategoryDataChanged();
+          }
+        })
       }
       .tabBar('🏷️ 分类')
 
@@ -962,16 +1347,30 @@ struct Index {
       // 手指左右滑动页签时同步当前索引，保证悬浮导航高亮跟随
       .onChange((index: number) => {
         this.currentTabIndex = index;
-        // 切回明细页时重播数字滚动（仅统计值变了才重播），并重建筛选下拉以同步分类页刚改过的排序；
-        // 注意：这里不做全量 loadData，避免切页签把月份打回当月、重复查库
         if (index === 0) {
-          if (this.animBalance !== this.monthlyBalance ||
-            this.animIncome !== this.monthlyIncome || this.animExpense !== this.monthlyExpense) {
-            this.animateCardNumbers();
+          // 跨月跟随：常驻跨月后切回明细，结余框前进到新当前月
+          const rolled: boolean = this.checkMonthRollover();
+          if (this.listDirty) {
+            // 分类 CRUD 等已让明细过期：补全量重读（保留筛选/月份状态）
+            this.loadData();
+          } else {
+            if (rolled) {
+              this.loadMonthStats(this.statYear, this.statMonth);
+            }
+            // 重建筛选选项同步分类页刚改过的排序；rebuildDetailOptions 可能剔除
+            // 已选明细，必须同步摘要与列表，否则三处口径不一致（保持滚动位置）
+            this.rebuildProjectOptions();
+            this.rebuildDetailOptions();
+            this.updateFilterSummaries();
+            this.applyFilter();
+            // 数字滚动仅在显示值与目标不一致时补播（animateCardNumbers 内部判断）
+            if (this.animBalance !== this.monthlyBalance ||
+              this.animIncome !== this.monthlyIncome || this.animExpense !== this.monthlyExpense) {
+              this.animateCardNumbers();
+            }
           }
-          this.rebuildProjectOptions();
-          this.rebuildDetailOptions();
         }
+        // 统计/分类 Tab 的刷新由 refreshTick(dataTick) + activeTab 的 @Watch 处理
         // 切到设置页时刷新标签（同步状态等），避免内嵌组件读到初始化前的空值
         if (index === 3) {
           this.settingsRefreshTick++;
@@ -1091,7 +1490,7 @@ struct Index {
       .backgroundColor($r('app.color.accent_orange'))
       .attributeModifier(new GlassPrimary())
       .onClick(() => {
-        this.addDialogController.open();
+        this.openAddRecordDialog();
       })
     }
     .layoutWeight(1)
@@ -1255,6 +1654,7 @@ struct Index {
         .width(36).height(36)
         .backgroundColor($r('app.color.surface_secondary'))
         .margin({ left: 2, right: 2 })
+        .opacity(this.searchMode ? 0.35 : 1)
         .attributeModifier(new GlassIcon())
         .onClick(() => { this.changeStatMonth(-1); });
 
@@ -1290,6 +1690,7 @@ struct Index {
         .width(36).height(36)
         .backgroundColor($r('app.color.surface_secondary'))
         .margin({ left: 2, right: 2 })
+        .opacity(this.searchMode ? 0.35 : 1)
         .attributeModifier(new GlassIcon())
         .onClick(() => { this.changeStatMonth(1); });
 
@@ -1315,7 +1716,7 @@ struct Index {
 
       // 搜索开关（原来在旧标题栏右侧；打开后结余框隐藏，搜索栏 + 小计条出现；关闭时清空筛选）
       Button() {
-        this.searchIconView(this.searchMode)
+        this.searchIconView()
       }
       .type(ButtonType.Circle)
       .width(36).height(36)
@@ -1366,11 +1767,15 @@ struct Index {
     .height(18)
   }
 
-  /** 搜索按钮：放大镜 / 关闭，用基本形状绘制，与导航图标同尺寸 */
+  /**
+   * 搜索按钮：放大镜 / 关闭，用基本形状绘制，与导航图标同尺寸。
+   * 直接读 @State searchMode（不传布尔参数）：@Builder 按值传参可能不触发刷新，
+   * 与 navIconView / collapseIconView 的既有写法一致。
+   */
   @Builder
-  searchIconView(active: boolean) {
+  searchIconView() {
     Stack({ alignContent: Alignment.Center }) {
-      if (active) {
+      if (this.searchMode) {
         // 关闭：两条交叉线（再缩小 25%）
         Row().width(14).height(1.5).backgroundColor($r('app.color.text_primary'))
           .borderRadius(1).rotate({ angle: 45 });
@@ -1469,13 +1874,15 @@ struct Index {
         .padding({ left: 16, right: 16 })
         .onChange((v: string) => {
           this.searchText = v;
+          // 搜索词一变，之前的日期定位高亮就与当前上下文无关，立即清掉
+          this.selectedDate = '';
           // 防抖：连续输入时停顿 250ms 后再过滤一次，避免每敲一个字都全量分组
           if (this.searchTimer >= 0) {
             clearTimeout(this.searchTimer);
           }
           this.searchTimer = setTimeout(() => {
             this.searchTimer = -1;
-            this.applyFilter();
+            this.applyFilter(true);
           }, 250);
         });
 
@@ -1531,7 +1938,7 @@ struct Index {
             this.clearDrillDownMarker();
             this.filterType = index === 1 ? 'expense' : (index === 2 ? 'income' : '');
             this.typeValue = index === 1 ? '仅支出' : (index === 2 ? '仅收入' : '全部收支');
-            this.applyFilter();
+            this.applyFilter(true);
           });
 
         Blank().width(8);
@@ -1772,14 +2179,14 @@ struct Index {
     }
     this.rebuildDetailOptions();
     this.updateFilterSummaries();
-    this.applyFilter();
+    this.applyFilter(true);
   }
 
   /** 明细选择确认 */
   private onDetailsConfirmed(values: string[]): void {
     this.filterDetails = values.slice();
     this.updateFilterSummaries();
-    this.applyFilter();
+    this.applyFilter(true);
   }
 
   /** 三级日期下拉的选项值与显示标签（第 0 项均为「全部」）—— 必须 @State，否则选项变化不刷新 UI */
@@ -1891,7 +2298,7 @@ struct Index {
     this.filterDay = '';
     this.refreshDatePickers();
     this.syncDatePrefix();
-    this.applyFilter();
+    this.applyFilter(true);
   }
 
   private onFilterMonthSelected(index: number): void {
@@ -1901,14 +2308,14 @@ struct Index {
     this.filterDay = '';
     this.refreshDatePickers();
     this.syncDatePrefix();
-    this.applyFilter();
+    this.applyFilter(true);
   }
 
   private onFilterDaySelected(index: number): void {
     this.clearDrillDownMarker();
     this.filterDay = index >= 0 && index < this.dayKeys.length ? this.dayKeys[index] : '';
     this.syncDatePrefix();
-    this.applyFilter();
+    this.applyFilter(true);
   }
 
   /** 统计下钻提示文案：周期 · 分类 · 收支类型，与筛选框里的实际条件一致 */
@@ -1933,7 +2340,6 @@ struct Index {
   /** 只清下钻标记（提示条 + 独立分类条件），不碰筛选框里用户当前的选择 */
   private clearDrillDownMarker(): void {
     this.filterCategory = '';
-    this.filterCategoryLabel = '';
   }
 
   /** 统计页下钻：带周期 + 分类 + 收支类型切到明细页，并落进对应筛选框 */
@@ -1952,7 +2358,6 @@ struct Index {
     this.filterMonth = period.length >= 7 ? period.substring(5, 7) : '';
     this.filterDay = period.length >= 10 ? period.substring(8, 10) : '';
     this.filterCategory = category;
-    this.filterCategoryLabel = category;
     this.filterDetail = '';
     // v11 关键修复：分类必须同时落进「项目」筛选框（filterProjects），
     // 而不是只存在于独立的 filterCategory 隐藏条件里。旧写法把项目框清成
@@ -1968,13 +2373,8 @@ struct Index {
     this.syncDatePrefix();
     this.currentTabIndex = 0;
     this.tabsController.changeIndex(0);
-    this.applyFilter();
-    // 列表回到顶部：沿用下钻前的滚动位置会让短结果看起来像没筛到/筛错了
-    if (this.resultCount > 0) {
-      setTimeout(() => {
-        this.listScroller.scrollToIndex(0, false, ScrollAlign.START);
-      }, 80);
-    }
+    // userInitiated：列表回到顶部，沿用下钻前的滚动位置会让短结果看起来像没筛到/筛错了
+    this.applyFilter(true);
   }
 
   /** 清除统计下钻：提示条、独立分类条件与项目筛选框里的下钻分类一起清掉 */
@@ -1986,7 +2386,7 @@ struct Index {
     }
     this.rebuildDetailOptions();
     this.updateFilterSummaries();
-    this.applyFilter();
+    this.applyFilter(true);
   }
 
   /** 关闭搜索时清空全部筛选条件 */
@@ -2000,7 +2400,6 @@ struct Index {
     this.filterDetail = '';
     this.filterType = '';
     this.filterCategory = '';
-    this.filterCategoryLabel = '';
     this.filterYear = '';
     this.filterMonth = '';
     this.filterDay = '';
@@ -2011,7 +2410,7 @@ struct Index {
     this.rebuildDetailOptions();
     this.selectedDate = '';
     this.refreshDatePickers();
-    this.applyFilter();
+    this.applyFilter(true);
   }
 
   /** 深墨 aurora 统计卡片：紫蓝渐变底 + 三色柔光晕 + 玻璃质感收支胶囊 */
@@ -2021,7 +2420,7 @@ struct Index {
       // aurora 底色：紫墨 -> 深墨（有预算时卡片加高 40，给预算进度条留位置）
       Column()
         .width('100%')
-        .height(this.monthlyBudget > 0 ? HERO_CARD_HEIGHT + 40 : HERO_CARD_HEIGHT)
+        .height(this.showBudgetRow() ? HERO_CARD_HEIGHT + 40 : HERO_CARD_HEIGHT)
         .borderRadius(RADIUS_CARD_LARGE)
         .linearGradient({
           direction: GradientDirection.RightBottom,
@@ -2104,8 +2503,9 @@ struct Index {
         }
         .width('100%');
 
-        // 本月预算进度（设置了预算才显示；超预算用红，否则用绿；隐藏金额时只遮金额不遮百分比）
-        if (this.monthlyBudget > 0) {
+        // 本月预算进度（设了预算且正在看本月才显示；看往月时整行隐藏，
+        // 不拿本月预算去比往月支出。超预算用红，否则用绿；隐藏金额时只遮金额不遮百分比）
+        if (this.showBudgetRow()) {
           Column() {
             Text(`本月预算 ¥${this.hideAmount ? '****' : this.formatAmount(this.monthlyBudget)} · 已用 ${this.budgetUsedPct()}% / 剩余 ¥${this.hideAmount ? '****' : this.formatAmount(this.budgetRemain())}`)
               .fontSize(11)
@@ -2131,7 +2531,7 @@ struct Index {
         }
       }
       .width('100%')
-      .height(this.monthlyBudget > 0 ? HERO_CARD_HEIGHT + 40 : HERO_CARD_HEIGHT)
+      .height(this.showBudgetRow() ? HERO_CARD_HEIGHT + 40 : HERO_CARD_HEIGHT)
       .padding({ left: 20, right: 20, top: 12, bottom: 10 });
     }
     .width('100%')
@@ -2241,7 +2641,7 @@ struct Index {
   buildEmptyState() {
     Column() {
       Stack() {
-        Text(this.searchText.trim().length > 0 ? '🔍' : '📋')
+        Text(this.appliedSearchText.length > 0 ? '🔍' : '📋')
           .fontSize(44);
       }
       .width(88)
@@ -2249,17 +2649,17 @@ struct Index {
       .borderRadius(44)
       .backgroundColor($r('app.color.surface_secondary'))
       .margin({ bottom: 16 });
-      Text(this.searchText.trim().length > 0 ? '没有匹配的记录' : '暂无记录')
+      Text(this.appliedSearchText.length > 0 ? '没有匹配的记录' : '暂无记录')
         .fontSize(17)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.text_primary'))
         .margin({ bottom: 4 });
-      Text(this.searchText.trim().length > 0 ?
+      Text(this.appliedSearchText.length > 0 ?
         '换个关键词试试，支持金额、项目、明细、备注' : '开始记下你的第一笔账吧')
         .fontSize(14)
         .fontColor($r('app.color.text_secondary'))
         .textAlign(TextAlign.Center);
-      if (this.searchText.trim().length === 0) {
+      if (this.appliedSearchText.length === 0) {
         Button('＋ 记一笔')
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
@@ -2270,7 +2670,7 @@ struct Index {
           .attributeModifier(new GlassPrimary())
           .margin({ top: 20 })
           .onClick(() => {
-            this.addDialogController.open();
+            this.openAddRecordDialog();
           });
       }
     }
@@ -2302,16 +2702,23 @@ struct Index {
 @CustomDialog
 struct AddRecordDialog {
   controller: CustomDialogController;
+  /** 打开时的 dataTick：驱动表单按最新分类/明细重读选项 */
+  detailVersion: number = 0;
   onSaved?: () => void;
+  /** 保存/取消按钮关闭时通知 Index 复位双击防护（autoCancel 关闭走控制器 cancel 回调） */
+  onClosed?: () => void;
 
   build() {
     Column() {
       AddRecordContent({
+        detailVersion: this.detailVersion,
         onCancel: () => {
+          this.onClosed?.();
           this.controller.close();
         },
         onSaved: () => {
           this.onSaved?.();
+          this.onClosed?.();
           this.controller.close();
         }
       })
