@@ -23,8 +23,15 @@ import { GlassDialogGhost, GlassGhost, GlassIcon, GlassPrimary } from '../styles
  */
 const DETAIL_SEP: string = '·';
 
-/** 下拉「深拉」判定：下拉超过此像素 且 按住 ≥2000ms 才触发服务端同步；否则只刷本地数据 */
+/**
+ * 下拉「深拉」同步（v17 动态倒计时）：
+ * 下拉深度达到 PULL_DEEP_DISTANCE 后开始 2 秒倒计时，提示文案动态显示 2 → 1 → 0；
+ * 倒计时归零进入「松手刷新」武装态，此时松手触发与设置页「立即同步」完全相同的
+ * quickSync()；归零前松手或把手指推回 PULL_RELEASE_DISTANCE 以内则取消，不同步
+ * （只走普通下拉的本地刷新）。迟滞带（80~100px）防深度在阈值附近抖动反复重置倒计时。
+ */
 const PULL_DEEP_DISTANCE: number = 100;
+const PULL_RELEASE_DISTANCE: number = 80;
 const PULL_DEEP_HOLD_MS: number = 2000;
 
 /** 分组后的记录结构 —— @Observed 使 records 属性变化可被框架追踪 */
@@ -130,6 +137,18 @@ struct Index {
   private pullStartY: number = 0;
   private pullMaxDelta: number = 0;
   private pullLastMoveTime: number = 0;
+  /**
+   * v17 深拉倒计时状态机：
+   * pullPhase 0=未下拉 1=浅拉提示 2=深拉倒计时中 3=已武装（松手刷新）；
+   * pullCountdownSec 为提示里显示的秒数（2/1/0）；pullHoldStart 是深度首次
+   * 达到深拉阈值的时刻（0=未开始计时）；pullSyncArmed 在松手时由武装态置位，
+   * 供随后触发的 onRefresh 消费（onRefresh 的 finally 统一复位）。
+   */
+  @State pullPhase: number = 0;
+  @State pullCountdownSec: number = 2;
+  private pullHoldStart: number = 0;
+  private pullCountdownTimer: number = -1;
+  private pullSyncArmed: boolean = false;
   // 同步状态栏：kind 0=隐藏 1=拉取中 2=成功 3=失败；text 为展示文案
   @State syncBannerKind: number = 0;
   @State syncBannerText: string = '';
@@ -321,11 +340,7 @@ struct Index {
     this.pageVisible = true;
     // 复位瞬时状态：进详情时 Up 可能未送达（卡片保持缩放）、双击防护标记、导航涟漪中间态
     this.pressedRecordId = -1;
-    this.isPulling = false;
-    this.pullStartTime = 0;
-    this.pullStartY = 0;
-    this.pullMaxDelta = 0;
-    this.pullLastMoveTime = 0;
+    this.resetPullGesture();
     this.navigating = false;
     this.addDialogOpening = false;
     this.navRippleIdx = -1;
@@ -387,7 +402,7 @@ struct Index {
       clearTimeout(this.searchTimer);
       this.searchTimer = -1;
     }
-    this.isPulling = false;
+    this.resetPullGesture();
   }
 
   aboutToDisappear(): void {
@@ -410,6 +425,7 @@ struct Index {
       clearTimeout(this.refreshResetTimer);
       this.refreshResetTimer = -1;
     }
+    this.resetPullGesture();
   }
 
   /**
@@ -961,6 +977,72 @@ struct Index {
       '#' + parts.join(';');
   }
 
+  /** 停掉深拉倒计时定时器（不改变阶段文案，复位统一走 resetPullGesture） */
+  private stopPullCountdown(): void {
+    if (this.pullCountdownTimer >= 0) {
+      clearInterval(this.pullCountdownTimer);
+      this.pullCountdownTimer = -1;
+    }
+  }
+
+  /**
+   * 复位全部下拉手势追踪（松手/取消/页面隐藏/消失时调用）。
+   * 注意：松手时先把武装态转存到 pullSyncArmed 再调本方法，
+   * onRefresh 消费 pullSyncArmed 后在 finally 里清掉，这里不清它，
+   * 否则松手与 onRefreshing 的先后顺序会把武装态吞掉。
+   */
+  private resetPullGesture(): void {
+    this.stopPullCountdown();
+    this.pullStartTime = 0;
+    this.pullStartY = 0;
+    this.pullMaxDelta = 0;
+    this.pullLastMoveTime = 0;
+    this.pullHoldStart = 0;
+    this.isPulling = false;
+    this.pullPhase = 0;
+    this.pullCountdownSec = 2;
+  }
+
+  /**
+   * 深拉倒计时：深度首次达到阈值时启动，100ms 一跳更新提示秒数（2 → 1 → 0）。
+   * 手指静止时没有 Move 事件，必须靠定时器推进；归零进入武装态（松手刷新），
+   * 定时器自停。深度推回迟滞带以下时由 onTouch 调 cancelPullCountdown 取消。
+   */
+  private startPullCountdown(): void {
+    if (this.pullCountdownTimer >= 0 || this.pullHoldStart <= 0) {
+      return;
+    }
+    this.pullPhase = 2;
+    this.pullCountdownSec = 2;
+    this.pullCountdownTimer = setInterval(() => {
+      if (this.pullHoldStart <= 0) {
+        this.stopPullCountdown();
+        return;
+      }
+      const remaining: number = PULL_DEEP_HOLD_MS - (Date.now() - this.pullHoldStart);
+      if (remaining <= 0) {
+        this.pullCountdownSec = 0;
+        this.pullPhase = 3;
+        this.stopPullCountdown();
+        return;
+      }
+      const sec: number = Math.ceil(remaining / 1000);
+      if (sec !== this.pullCountdownSec) {
+        this.pullCountdownSec = sec;
+      }
+    }, 100);
+  }
+
+  /** 深度不足取消倒计时：回到浅拉提示，武装态一并解除（手指还在屏幕上） */
+  private cancelPullCountdown(): void {
+    this.stopPullCountdown();
+    this.pullHoldStart = 0;
+    this.pullCountdownSec = 2;
+    if (this.pullPhase >= 2) {
+      this.pullPhase = 1;
+    }
+  }
+
   /** 显示同步状态栏；autoHideMs>0 时到期自动隐藏（成功/失败用，拉取中常驻直到被覆盖） */
   private showSyncBanner(kind: number, text: string, autoHideMs: number): void {
     if (this.syncBannerTimer >= 0) {
@@ -978,7 +1060,7 @@ struct Index {
     }
   }
 
-  /** 下拉刷新：轻拉只刷本地数据；大幅下拉并保持≥2秒则立即同步服务端 */
+  /** 下拉刷新：轻拉只刷本地数据；深拉倒计时归零后松手则立即同步服务端（同设置页按钮） */
   async onRefresh(): Promise<void> {
     // 重入守卫：上一轮未完成时再次触发直接忽略（刷新指示由上一轮 finally 收起）
     if (this.refreshInFlight) {
@@ -990,27 +1072,40 @@ struct Index {
       this.refreshResetTimer = -1;
     }
     this.isRefreshing = true;
-    // 静止时长 = 松手时刻 - 最后一次手指移动；大幅下拉(≥100px)且停住≥2秒才算深拉
+    // v17：倒计时归零武装后松手 = 深拉同步；旧判定（大幅下拉且手指停住≥2秒）
+    // 保留为兜底，覆盖倒计时定时器被系统节流等极端情况，两条路语义一致。
     const stillMs: number = Date.now() - this.pullLastMoveTime;
-    const deepPull: boolean = this.pullMaxDelta >= PULL_DEEP_DISTANCE &&
-      stillMs >= PULL_DEEP_HOLD_MS;
+    const deepPull: boolean = this.pullSyncArmed ||
+      (this.pullMaxDelta >= PULL_DEEP_DISTANCE && stillMs >= PULL_DEEP_HOLD_MS);
     try {
       if (deepPull) {
-        // 深拉+长按：先亮「拉取中」状态栏，再同步服务端
-        this.showSyncBanner(1, '🔄 正在拉取服务端数据…', 0);
+        // 深拉武装松手：与设置页「立即同步」同一入口 quickSync()，语义完全一致。
+        // 先亮「同步中」状态栏（常驻到结果覆盖），再同步服务端。
+        this.showSyncBanner(1, '🔄 同步中…', 0);
         const r = await SyncService.getInstance().quickSync();
         if (r.ok) {
-          // 成功：展示推送/拉取条数，4 秒后自动收起；递增失效版本驱动统计/分类 Tab
+          // 成功：状态栏报新增/更新/删除（推送+拉取合并口径），4 秒后自动收起；
+          // 递增失效版本驱动统计/分类 Tab（同步完成监听也会刷明细，双保险同 v15）
           this.dataTick++;
-          const skipText: string = r.skipped > 0 ? `，跳过 ${r.skipped} 条` : '';
-          const okText: string = '✅ 同步完成：推送 ' + r.pushed + ' 条，拉取 ' +
-            r.pulled + ' 条' + skipText;
+          const added: number = r.pushedNew + r.pulledNew;
+          const updated: number = r.pushedUpdated + r.pulledUpdated;
+          const deleted: number = r.pushedDeleted + r.removed;
+          let okText: string = '✅ 同步成功：已是最新，无变更';
+          if (added + updated + deleted > 0) {
+            okText = `✅ 同步成功：新增 ${added} 条，更新 ${updated} 条，删除 ${deleted} 条`;
+          }
+          if (r.conflicts > 0) {
+            okText += `，冲突 ${r.conflicts} 条已保留副本`;
+          }
+          if (r.skipped > 0) {
+            okText += `，跳过 ${r.skipped} 条`;
+          }
           this.showSyncBanner(2, okText, 4000);
         } else if (r.message.indexOf('同步进行中') >= 0) {
           // 已有同步在跑（保存后静默同步/轮询）：不是失败，完成时监听会刷新界面
-          this.showSyncBanner(1, '🔄 同步进行中，完成后自动刷新', 4000);
+          this.showSyncBanner(1, '🔄 同步中…（已有同步在进行，完成后自动刷新）', 4000);
         } else {
-          this.showSyncBanner(3, `⚠️ 同步未完成：${r.message}`, 6000);
+          this.showSyncBanner(3, `❌ 同步失败：${r.message}`, 6000);
         }
       }
       // 无论轻拉/深拉，都重新加载本地数据刷新列表
@@ -1021,12 +1116,9 @@ struct Index {
       promptAction.showToast({ message: `同步失败：${err.message}`, duration: 2500 });
       // 同步失败不再重复 loadData：列表保留旧数据即可，成功路径已在 try 里刷过本地数据
     } finally {
-      // 复位手势追踪，避免下次轻拉误判为深拉
-      this.pullStartTime = 0;
-      this.pullStartY = 0;
-      this.pullMaxDelta = 0;
-      this.pullLastMoveTime = 0;
-      this.isPulling = false;
+      // 复位手势追踪（含武装标记），避免下次轻拉误判为深拉
+      this.pullSyncArmed = false;
+      this.resetPullGesture();
       this.refreshInFlight = false;
       // 复位定时器存 id：下一轮刷新开始时会清掉它，不会提前关掉新一轮的刷新指示
       if (this.refreshResetTimer >= 0) {
@@ -1159,14 +1251,21 @@ struct Index {
             }
             this.buildControlRow();
 
-            // 下拉提示：手指正在下拉时提示“下拉并保持 2 秒可同步服务端”
-            if (this.isPulling && !this.isRefreshing) {
-              Text('继续下拉并保持 2 秒，可同步服务端数据')
-                .fontSize(11)
-                .fontColor($r('app.color.text_secondary'))
-                .width('100%')
-                .textAlign(TextAlign.Center)
-                .padding({ bottom: 4 });
+            // v17 下拉动态提示：浅拉引导 → 深拉倒计时 2/1 → 0 松手刷新（武装态橙色强调）
+            if (this.isPulling && !this.isRefreshing && this.pullPhase > 0) {
+              Row() {
+                Text(this.pullPhase === 3 ? '0 · 松手刷新（同步服务端）' :
+                  (this.pullPhase === 2 ? `保持下拉 · ${this.pullCountdownSec}` :
+                    '继续下拉并保持，可同步服务端数据'))
+                  .fontSize(this.pullPhase >= 2 ? 13 : 11)
+                  .fontWeight(this.pullPhase >= 2 ? FontWeight.Medium : FontWeight.Normal)
+                  .fontColor(this.pullPhase === 3 ? $r('app.color.accent_orange') :
+                    $r('app.color.text_secondary'))
+                  .textAlign(TextAlign.Center);
+              }
+              .width('100%')
+              .justifyContent(FlexAlign.Center)
+              .padding({ bottom: 4 });
             }
 
             // 同步状态栏（仅深拉同步时出现：拉取中 / 完成条数 / 失败原因）
@@ -1270,6 +1369,8 @@ struct Index {
                 this.pullStartY = event.touches[0].screenY;
                 this.pullLastMoveTime = Date.now();
                 this.pullMaxDelta = 0;
+                this.pullHoldStart = 0;
+                this.pullSyncArmed = false;
               } else if (event.type === TouchType.Move && this.pullStartTime > 0) {
                 this.pullLastMoveTime = Date.now();
                 const delta: number = event.touches[0].screenY - this.pullStartY;
@@ -1279,20 +1380,35 @@ struct Index {
                 // 下拉超过 30px 才亮提示，避免轻微触碰就闪文案（只在 false→true 时赋值，少刷 @State）
                 if (delta > 30 && !this.isPulling) {
                   this.isPulling = true;
+                  if (this.pullPhase === 0) {
+                    this.pullPhase = 1;
+                  }
+                }
+                // v17 深拉倒计时：深度达阈值开始计时（微小移动不重置，只看深度）；
+                // 推回迟滞带以下取消倒计时/解除武装；归零前松手只走本地刷新，不同步。
+                if (delta >= PULL_DEEP_DISTANCE) {
+                  if (this.pullHoldStart <= 0) {
+                    this.pullHoldStart = Date.now();
+                    this.startPullCountdown();
+                  }
+                } else if (delta < PULL_RELEASE_DISTANCE && this.pullHoldStart > 0) {
+                  this.cancelPullCountdown();
                 }
               } else if (event.type === TouchType.Cancel) {
-                // 手势被取消（不会触发刷新）：直接复位全部手势追踪量
-                this.pullStartTime = 0;
-                this.pullStartY = 0;
-                this.pullMaxDelta = 0;
-                this.pullLastMoveTime = 0;
-                this.isPulling = false;
+                // 手势被取消（不会触发刷新）：直接复位全部手势追踪量，武装态不保留
+                this.pullSyncArmed = false;
+                this.resetPullGesture();
               } else if (event.type === TouchType.Up) {
-                // 松手：只复位 pullStartTime 标记手势结束；pullMaxDelta / pullLastMoveTime
-                // 留给随后触发的 onRefresh 做深拉判定（onRefresh 的 finally 会统一复位），
-                // 这里先清掉会让深拉永远判不上
+                // 松手：武装态（倒计时归零）转存 pullSyncArmed 供随后 onRefresh 消费；
+                // pullMaxDelta / pullLastMoveTime 留给 onRefresh 兜底判定，
+                // 其 finally 会统一复位。这里只停倒计时、收提示，不清追踪量。
+                if (this.pullPhase === 3) {
+                  this.pullSyncArmed = true;
+                }
+                this.stopPullCountdown();
                 this.pullStartTime = 0;
                 this.isPulling = false;
+                this.pullPhase = 0;
               }
             })
             .refreshOffset(64)

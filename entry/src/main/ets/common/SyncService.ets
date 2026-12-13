@@ -12,7 +12,14 @@ import { DateUtil } from '../utils/DateUtil';
 export interface SyncResult {
   ok: boolean;
   pushed: number;
+  /** 推送拆分（v17 状态栏报数）：新增 / 更新 / 删除（删除含墓碑推送成功） */
+  pushedNew: number;
+  pushedUpdated: number;
+  pushedDeleted: number;
   pulled: number;
+  /** 拉取拆分（v17）：远端新增进本地 / 远端更新覆盖本地 */
+  pulledNew: number;
+  pulledUpdated: number;
   skipped: number;
   /** 本轮因远端已删除而对账删掉的本地记录数 */
   removed: number;
@@ -24,6 +31,8 @@ export interface SyncResult {
 /** 远端合并结果（ArkTS 要求具名接口，不能用内联对象字面量类型） */
 export interface PullResult {
   pulled: number;
+  pulledNew: number;
+  pulledUpdated: number;
   skipped: number;
 }
 
@@ -119,7 +128,9 @@ export class SyncService {
 
   private emptyResult(ok: boolean, message: string): SyncResult {
     const r: SyncResult = {
-      ok: ok, pushed: 0, pulled: 0, skipped: 0, removed: 0, conflicts: 0, message: message
+      ok: ok, pushed: 0, pushedNew: 0, pushedUpdated: 0, pushedDeleted: 0,
+      pulled: 0, pulledNew: 0, pulledUpdated: 0, skipped: 0, removed: 0,
+      conflicts: 0, message: message
     };
     return r;
   }
@@ -204,7 +215,12 @@ export class SyncService {
     }
     this.running = true;
     let pushed: number = 0;
+    let pushedNew: number = 0;
+    let pushedUpdated: number = 0;
+    let pushedDeleted: number = 0;
     let pulled: number = 0;
+    let pulledNew: number = 0;
+    let pulledUpdated: number = 0;
     let skipped: number = 0;
     let removed: number = 0;
     let conflicts: number = 0;
@@ -303,6 +319,7 @@ export class SyncService {
             await this.db.clearPendingDelete(r.client_uuid);
             deletedUuids.push(r.client_uuid);
             pushed++;
+            pushedDeleted++;
           } else {
             problems.push(`删除 ${r.client_uuid} 失败`);
           }
@@ -341,6 +358,7 @@ export class SyncService {
             if (clean) {
               alreadySameUuids.push(uuid);
               pushed++;
+              pushedUpdated++;
               continue;
             }
           } else {
@@ -445,6 +463,7 @@ export class SyncService {
                 await this.db.addPendingDelete(res.client_uuid, remoteId);
                 pushedUuids.push(res.client_uuid);
                 pushed++;
+                if (res.action === 'inserted') { pushedNew++; } else { pushedUpdated++; }
               } else {
                 const snap: Record | undefined = snapshotByUuid.get(res.client_uuid);
                 const clean: boolean = snap !== undefined ?
@@ -454,6 +473,7 @@ export class SyncService {
                 }
                 pushedUuids.push(res.client_uuid);
                 pushed++;
+                if (res.action === 'inserted') { pushedNew++; } else { pushedUpdated++; }
               }
             } else {
               skipped++;
@@ -489,6 +509,8 @@ export class SyncService {
       const pullRes: PullResult = await this.applyRemote(snapshot.records,
         pendingUuids, pendingRids, pushedUuids, deletedUuids, conflictUuids);
       pulled += pullRes.pulled;
+      pulledNew += pullRes.pulledNew;
+      pulledUpdated += pullRes.pulledUpdated;
       skipped += pullRes.skipped;
 
       // ---------- 4. 远端删除对账 ----------
@@ -576,7 +598,8 @@ export class SyncService {
       const reasonText: string = reasons.length > 0
         ? '：' + reasons.slice(0, 3).join('；') + (reasons.length > 3 ? ` 等${reasons.length}条` : '')
         : '';
-      let msg: string = `推送 ${pushed} 条，拉取 ${pulled} 条`;
+      let msg: string = `推送 ${pushed} 条（新增 ${pushedNew}，更新 ${pushedUpdated}，删除 ${pushedDeleted}），` +
+        `拉取 ${pulled} 条（新增 ${pulledNew}，更新 ${pulledUpdated}）`;
       if (removed > 0) {
         msg += `，远端已删同步移除 ${removed} 条`;
       }
@@ -598,7 +621,9 @@ export class SyncService {
         // 记录同步状态失败不改变本轮结论（旧版会把成功报成失败并降权服务器）
       }
       const result: SyncResult = {
-        ok: ok, pushed: pushed, pulled: pulled, skipped: skipped,
+        ok: ok, pushed: pushed, pushedNew: pushedNew, pushedUpdated: pushedUpdated,
+        pushedDeleted: pushedDeleted, pulled: pulled, pulledNew: pulledNew,
+        pulledUpdated: pulledUpdated, skipped: skipped,
         removed: removed, conflicts: conflicts, message: msg
       };
       // v15：ok 且本地有变化才通知（分类刷新也算，即使记录没变）；
@@ -618,7 +643,9 @@ export class SyncService {
       }
       console.error(`SyncService: ${msg}`);
       const result: SyncResult = {
-        ok: false, pushed: pushed, pulled: pulled, skipped: skipped,
+        ok: false, pushed: pushed, pushedNew: pushedNew, pushedUpdated: pushedUpdated,
+        pushedDeleted: pushedDeleted, pulled: pulled, pulledNew: pulledNew,
+        pulledUpdated: pulledUpdated, skipped: skipped,
         removed: removed, conflicts: conflicts, message: msg
       };
       return result;
@@ -678,6 +705,8 @@ export class SyncService {
     pendingRids: number[], pushedUuids: string[], deletedUuids: string[],
     conflictUuids: string[]): Promise<PullResult> {
     let pulled: number = 0;
+    let pulledNew: number = 0;
+    let pulledUpdated: number = 0;
     let skipped: number = 0;
     const localAll: Record[] = await this.db.getAllRecords();
     const localByUuid: Map<string, Record> = new Map<string, Record>();
@@ -758,13 +787,19 @@ export class SyncService {
       payload.timestamp = r.timestamp;
       payload.dirty = false;
       const action: string = await this.db.upsertFromRemote(uuid, rid, payload, isConflict);
-      if (action !== 'skipped') {
+      if (action === 'inserted') {
         pulled++;
+        pulledNew++;
+      } else if (action === 'updated') {
+        pulled++;
+        pulledUpdated++;
       } else {
         skipped++;
       }
     }
-    const result: PullResult = { pulled: pulled, skipped: skipped };
+    const result: PullResult = {
+      pulled: pulled, pulledNew: pulledNew, pulledUpdated: pulledUpdated, skipped: skipped
+    };
     return result;
   }
 
