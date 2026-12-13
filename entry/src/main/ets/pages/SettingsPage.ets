@@ -297,6 +297,25 @@ export struct SettingsContent {
 @Entry
 @Component
 struct SettingsPage {
+  /** 已离开/正在退页：返回连点不二次 router.back() 弹掉下一层 */
+  private leftPage: boolean = false;
+
+  aboutToAppear(): void {
+    this.leftPage = false;
+  }
+
+  onPageShow(): void {
+    this.leftPage = false;
+  }
+
+  private goBack(): void {
+    if (this.leftPage) {
+      return;
+    }
+    this.leftPage = true;
+    router.back();
+  }
+
   build() {
     Column() {
       // 导航栏
@@ -308,7 +327,7 @@ struct SettingsPage {
         .backgroundColor(Color.Transparent) // v16: 图标按钮去圆底
         .width(40).height(40)
         .attributeModifier(new GlassIcon())
-        .onClick(() => { router.back(); });
+        .onClick(() => { this.goBack(); });
 
         Text('设置')
           .fontSize(18)

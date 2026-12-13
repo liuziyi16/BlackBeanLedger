@@ -43,6 +43,18 @@ struct SyncSettingsPage {
   private draftDirty: boolean = false;
   private draftVersion: number = 0;
   private loadSeq: number = 0;
+  /** 已离开本页：异步完成不再 toast / 写状态打扰新页面 */
+  private leftPage: boolean = false;
+  /** 返回退页进行中（等 saveConfig 落盘）：连点返回不二次 router.back() */
+  private navigating: boolean = false;
+  /** 添加服务器进行中，防连点加出多台空服务器 */
+  @State addingServer: boolean = false;
+  /** 删除确认框已打开，防连点叠框 */
+  private deleteConfirmOpen: boolean = false;
+  /** 失焦后延后刷新徽标的定时器 id，离开页面时取消 */
+  private blurTimer: number = -1;
+  /** saveConfig 串行队列：后入队的保存排在先入队之后执行（见 saveConfig） */
+  private saveChain: Promise<void> = Promise.resolve();
 
   private markDraftDirty(): void {
     this.draftDirty = true;
@@ -55,17 +67,64 @@ struct SyncSettingsPage {
   private db: RecordDatabase = RecordDatabase.getInstance();
 
   aboutToAppear(): void {
+    this.leftPage = false;
+    this.navigating = false;
     // 首次显示由 onPageShow 负责加载，避免同一轮重复发起探活/查询
   }
 
   onPageShow(): void {
+    this.leftPage = false;
+    this.navigating = false;
     this.loadAll();
+  }
+
+  aboutToDisappear(): void {
+    this.leftPage = true;
+    if (this.blurTimer >= 0) {
+      clearTimeout(this.blurTimer);
+      this.blurTimer = -1;
+    }
+  }
+
+  /** 系统返回键：与顶部返回同路（先落盘再退、连按不二次退页） */
+  onBackPress(): boolean {
+    this.goBack();
+    return true;
+  }
+
+  /** 返回：先 await 落盘未保存编辑再退；进行中连点直接忽略 */
+  private async goBack(): Promise<void> {
+    if (this.navigating || this.leftPage) {
+      return;
+    }
+    this.navigating = true;
+    try {
+      // 没编辑就不写，避免覆盖另一个实例刚保存的新配置
+      if (this.draftDirty) {
+        await this.saveConfig();
+      }
+    } catch (e) {
+      // 落盘失败也照常退页，draft 仍在内存里，下次进入 loadAll 会以配置为准
+      console.error(`返回前保存同步配置失败: ${JSON.stringify(e)}`);
+    }
+    if (!this.leftPage) {
+      this.leftPage = true;
+      router.back();
+    }
+  }
+
+  /** 异步完成后的 toast：已离开本页就不弹到新页面上 */
+  private toastIfPresent(message: string, duration: number): void {
+    if (!this.leftPage) {
+      promptAction.showToast({ message: message, duration: duration });
+    }
   }
 
   /** 离开页面时落盘，避免「改完地址直接返回」丢改动
    * 注意：onPageHide 是同步生命周期回调，改成 async 也不能保证框架等它完成，
    * 所以这里仍是 fire-and-forget；返回按钮处已改为 await saveConfig 再 back。 */
   onPageHide(): void {
+    this.leftPage = true;
     // v15（area3 L5）：只在有未落盘编辑时保存，避免用旧 draft
     // 覆盖另一个实例刚保存的新配置
     if (this.draftDirty) {
@@ -77,7 +136,7 @@ struct SyncSettingsPage {
     const seq: number = ++this.loadSeq;
     const ctx = getContext(this) as common.UIAbilityContext;
     await this.config.init(ctx);
-    if (seq !== this.loadSeq) {
+    if (seq !== this.loadSeq || this.leftPage) {
       return;
     }
     // 配置就绪就确保定时探活在跑（start 幂等；首次配好走 saveConfig 同样会启动）
@@ -126,7 +185,7 @@ struct SyncSettingsPage {
     }
     const lastAt: number = await this.config.getLastSyncAt();
     const lastMsg: string = await this.config.getLastSyncMsg();
-    if (seq !== this.loadSeq) {
+    if (seq !== this.loadSeq || this.leftPage) {
       return;
     }
     if (lastAt > 0) {
@@ -138,7 +197,7 @@ struct SyncSettingsPage {
       this.statusText = '尚未同步过';
     }
     const dirty: number = await this.db.countDirty();
-    if (seq !== this.loadSeq) {
+    if (seq !== this.loadSeq || this.leftPage) {
       return;
     }
     this.dirtyCount = dirty;
@@ -207,8 +266,23 @@ struct SyncSettingsPage {
     this.probes = this.selector.snapshot();
   }
 
-  /** 以 draft 为准保存（draft 才是用户最新输入） */
-  private async saveConfig(): Promise<void> {
+  /**
+   * 以 draft 为准保存（draft 才是用户最新输入），串行队列 + 最新为准：
+   * 失焦/开关/增删/返回多处并发调用时排队逐个执行，每轮执行时才
+   * 快照 draft/autoSync——后入队的轮次存的一定是更新的值，
+   * 不会被先启动、后完成的旧快照覆盖回去。单轮失败不堵死队列。
+   */
+  private saveConfig(): Promise<void> {
+    const task: Promise<void> = this.saveChain.then((): Promise<void> => {
+      return this.saveConfigLocked();
+    });
+    this.saveChain = task.then((): void => {
+    }, (): void => {
+    });
+    return task;
+  }
+
+  private async saveConfigLocked(): Promise<void> {
     const versionAtSave: number = this.draftVersion;
     const copy: ServerEntry[] = this.draft.map((s: ServerEntry): ServerEntry => ({
       uid: s.uid, url: s.url, key: s.key, alias: s.alias, isLan: s.isLan
@@ -244,7 +318,7 @@ struct SyncSettingsPage {
       this.refreshProbes();
     } catch (e) {
       const err = e as Error;
-      promptAction.showToast({ message: `探活失败：${err.message}`, duration: 2000 });
+      this.toastIfPresent(`探活失败：${err.message}`, 2000);
     } finally {
       this.probing = false;
     }
@@ -265,11 +339,16 @@ struct SyncSettingsPage {
     // （persistServers 是私有的、只写 servers 列表，saveServers 也不写索引，重启后索引会丢），
     // 需另一位负责人给 SyncConfig 加 K_ACTIVE 索引持久化，这里只保证本次运行内一致。
     await this.saveConfig();
-    promptAction.showToast({ message: '已切换服务器', duration: 1500 });
+    this.toastIfPresent('已切换服务器', 1500);
   }
 
   /** 输入框回调：只写 draft，绝不触发渲染刷新（否则输入框失焦、键盘反复开关） */
   private onFieldChange(uid: string, field: string, value: string): void {
+    // 同步/探活进行中输入框已禁用，这里再挡一层：期间改 draft 会让
+    // 正在保存/探活的那份配置与屏幕不一致
+    if (this.busy || this.probing) {
+      return;
+    }
     const index: number = this.draftIndexOfUid(uid);
     if (index < 0) {
       return;
@@ -300,7 +379,16 @@ struct SyncSettingsPage {
     if (renderIndex >= 0 && this.servers[renderIndex].isLan !== lan) {
       // 延后一拍刷新徽标：失焦和用户的下一次点击（删除/设为当前）常在同一帧，
       // 立刻重建会把那一次点击吃掉，表现为「点了没反应」。
-      setTimeout(() => { this.syncServersFromDraft(); }, 120);
+      // 定时器存 id：连续失焦只留最后一轮，离开页面时取消（aboutToDisappear）
+      if (this.blurTimer >= 0) {
+        clearTimeout(this.blurTimer);
+      }
+      this.blurTimer = setTimeout(() => {
+        this.blurTimer = -1;
+        if (!this.leftPage) {
+          this.syncServersFromDraft();
+        }
+      }, 120);
     }
   }
 
@@ -320,19 +408,58 @@ struct SyncSettingsPage {
   }
 
   private async onAddServer(): Promise<void> {
-    if (this.structuralBlocked()) {
+    if (this.addingServer || this.structuralBlocked()) {
       return;
     }
-    const entry: ServerEntry = {
-      uid: SyncConfig.newUid(), url: '', key: '', alias: '', isLan: false
-    };
-    this.draft.push(entry);
-    this.syncServersFromDraft();
-    this.markDraftDirty();
-    await this.saveConfig();
+    this.addingServer = true;
+    try {
+      const entry: ServerEntry = {
+        uid: SyncConfig.newUid(), url: '', key: '', alias: '', isLan: false
+      };
+      this.draft.push(entry);
+      this.syncServersFromDraft();
+      this.markDraftDirty();
+      await this.saveConfig();
+    } finally {
+      this.addingServer = false;
+    }
   }
 
-  private async onRemoveServer(uid: string): Promise<void> {
+  /** 删除先确认（连同地址/Key 一并删，误删恢复成本高）；确认框防连点叠框 */
+  private onRemoveServer(uid: string): void {
+    if (this.deleteConfirmOpen || this.structuralBlocked()) {
+      return;
+    }
+    if (this.servers.length <= 1) {
+      promptAction.showToast({ message: '至少保留一台服务器', duration: 1500 });
+      return;
+    }
+    this.deleteConfirmOpen = true;
+    AlertDialog.show({
+      title: '删除服务器',
+      message: '确定要删除这台服务器的配置吗？地址与 API Key 将一并删除。',
+      cancel: () => {
+        this.deleteConfirmOpen = false;
+      },
+      primaryButton: {
+        value: '取消',
+        action: () => {
+          this.deleteConfirmOpen = false;
+        }
+      },
+      secondaryButton: {
+        value: '删除',
+        fontColor: $r('app.color.expense_red'),
+        backgroundColor: $r('app.color.category_bg_expense'),
+        action: () => {
+          this.deleteConfirmOpen = false;
+          this.doRemoveServer(uid);
+        }
+      }
+    });
+  }
+
+  private async doRemoveServer(uid: string): Promise<void> {
     if (this.structuralBlocked()) {
       return;
     }
@@ -356,8 +483,10 @@ struct SyncSettingsPage {
     this.selector.forgetServer(uid);
     this.markDraftDirty();
     await this.saveConfig();
-    this.refreshProbes();
-    promptAction.showToast({ message: '已删除', duration: 1200 });
+    if (!this.leftPage) {
+      this.refreshProbes();
+      this.toastIfPresent('已删除', 1200);
+    }
   }
 
   private probeOf(uid: string): ProbeResult | null {
@@ -394,10 +523,10 @@ struct SyncSettingsPage {
       await this.saveConfig();
       const ctx = getContext(this) as common.UIAbilityContext;
       const msg: string = await this.syncService.testConnection(ctx);
-      promptAction.showToast({ message: msg, duration: 2500 });
+      this.toastIfPresent(msg, 2500);
     } catch (e) {
       const err = e as Error;
-      promptAction.showToast({ message: `测试失败：${err.message}`, duration: 2500 });
+      this.toastIfPresent(`测试失败：${err.message}`, 2500);
     } finally {
       this.busy = false;
     }
@@ -412,12 +541,14 @@ struct SyncSettingsPage {
     try {
       await this.saveConfig();
       const r: SyncResult = await this.syncService.quickSync();
-      this.statusText = r.message;
-      promptAction.showToast({ message: r.message, duration: 2500 });
-      await this.loadAll();
+      if (!this.leftPage) {
+        this.statusText = r.message;
+        this.toastIfPresent(r.message, 2500);
+        await this.loadAll();
+      }
     } catch (e) {
       const err = e as Error;
-      promptAction.showToast({ message: `同步失败：${err.message}`, duration: 2500 });
+      this.toastIfPresent(`同步失败：${err.message}`, 2500);
     } finally {
       this.busy = false;
     }
@@ -438,12 +569,12 @@ struct SyncSettingsPage {
       promptAction.showToast({ message: '测试中…', duration: 1000 });
       const r: ProbeResult | null = await this.selector.probeServerByUid(uid);
       if (r !== null) {
-        promptAction.showToast({
-          message: r.ok ? `可用，延迟 ${r.latency}ms` : `不可用（${r.latency}ms）`,
-          duration: 2000
-        });
+        this.toastIfPresent(
+          r.ok ? `可用，延迟 ${r.latency}ms` : `不可用（${r.latency}ms）`, 2000);
       }
-      this.refreshProbes();
+      if (!this.leftPage) {
+        this.refreshProbes();
+      }
     } finally {
       this.probing = false;
     }
@@ -499,6 +630,7 @@ struct SyncSettingsPage {
         .type(InputType.Normal)
         .fontSize(14)
         .height(42)
+        .enabled(!this.busy && !this.probing)
         .onChange((v: string) => { this.onFieldChange(uid, 'url', v); })
         .onBlur(() => { this.onUrlBlur(uid); });
 
@@ -506,6 +638,7 @@ struct SyncSettingsPage {
         .type(InputType.Password)
         .fontSize(14)
         .height(42)
+        .enabled(!this.busy && !this.probing)
         .onChange((v: string) => { this.onFieldChange(uid, 'key', v); })
         .onBlur(() => { if (this.draftDirty) { this.saveConfig(); } });
 
@@ -513,6 +646,7 @@ struct SyncSettingsPage {
         .type(InputType.Normal)
         .fontSize(14)
         .height(42)
+        .enabled(!this.busy && !this.probing)
         .onChange((v: string) => { this.onFieldChange(uid, 'alias', v); })
         .onBlur(() => { if (this.draftDirty) { this.saveConfig(); } });
 
@@ -546,14 +680,7 @@ struct SyncSettingsPage {
           .width(40)
           .height(40)
           .textAlign(TextAlign.Center)
-          .onClick(async () => {
-            // 返回前落盘未保存编辑（onPageHide 是同步生命周期，无法 await）；
-            // 没编辑就不写，避免覆盖另一个实例刚保存的新配置
-            if (this.draftDirty) {
-              await this.saveConfig();
-            }
-            router.back();
-          });
+          .onClick(() => { this.goBack(); });
 
         Text('数据同步')
           .fontSize(18)
@@ -604,6 +731,8 @@ struct SyncSettingsPage {
           .justifyContent(FlexAlign.Center)
           .backgroundColor($r('app.color.card_background'))
           .borderRadius(12)
+          .enabled(!this.busy && !this.probing && !this.addingServer)
+          .opacity(!this.busy && !this.probing && !this.addingServer ? 1 : BTN_DISABLED_OPACITY)
           .onClick(() => { this.onAddServer(); });
 
           // 自动同步 + 待同步
@@ -614,7 +743,11 @@ struct SyncSettingsPage {
                 .fontColor($r('app.color.text_primary'));
               Blank();
               Toggle({ type: ToggleType.Switch, isOn: this.autoSync })
+                .enabled(!this.busy && !this.probing)
                 .onChange((on: boolean) => {
+                  if (this.busy || this.probing) {
+                    return;
+                  }
                   this.autoSync = on;
                   this.saveConfig();
                 });

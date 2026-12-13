@@ -185,8 +185,48 @@ export class SyncConfig {
     return s !== null ? s.uid : '';
   }
 
+  /** 返回副本（数组与条目都复制）：调用方改动/探活期间的快照不会回写内部列表，
+   *  删行移位也不会让已拿到的引用悄悄指向另一台。现有调用方（设置页 map 复制、
+   *  ServerSelector 只读）均兼容。 */
   getServers(): ServerEntry[] {
-    return this.servers;
+    return this.servers.map((s: ServerEntry): ServerEntry => ({
+      uid: s.uid, url: s.url, key: s.key, alias: s.alias, isLan: s.isLan
+    }));
+  }
+
+  /** 按 uid 找当前下标；不存在返回 -1（探活/选路异步完成后重定位用） */
+  indexOfUid(uid: string): number {
+    for (let i: number = 0; i < this.servers.length; i++) {
+      if (this.servers[i].uid === uid) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /** 当前 active 的 uid（原始下标口径，不做 getActiveServer 的兜底回退） */
+  private activeUidRaw(): string {
+    return this.activeIndex >= 0 && this.activeIndex < this.servers.length ?
+      this.servers[this.activeIndex].uid : '';
+  }
+
+  /**
+   * 列表整体替换/删行后按「之前的 active uid」重映射 activeIndex：
+   * 还在就跟到新下标；已被删则夹到原位置附近（不越界），
+   * 不再出现删掉 active 前面的行后 active 悄悄换台。
+   */
+  private remapActive(prevUid: string, prevIndex: number): void {
+    if (this.servers.length === 0) {
+      this.activeIndex = 0;
+      return;
+    }
+    const idx: number = prevUid.length > 0 ? this.indexOfUid(prevUid) : -1;
+    if (idx >= 0) {
+      this.activeIndex = idx;
+      return;
+    }
+    this.activeIndex = prevIndex >= 0 && prevIndex < this.servers.length ?
+      prevIndex : this.servers.length - 1;
   }
 
   getActiveIndex(): number {
@@ -250,6 +290,8 @@ export class SyncConfig {
 
   /** 保存整个服务器列表 */
   async saveServers(servers: ServerEntry[], autoSync?: boolean): Promise<void> {
+    const prevActiveUid: string = this.activeUidRaw();
+    const prevActiveIndex: number = this.activeIndex;
     this.servers = servers.map((s: ServerEntry): ServerEntry => ({
       uid: s.uid !== undefined && s.uid.length > 0 ? s.uid : SyncConfig.newUid(),
       url: SyncConfig.normalizeUrl(s.url),
@@ -257,9 +299,7 @@ export class SyncConfig {
       alias: s.alias.trim(),
       isLan: SyncConfig.detectLan(s.url)
     }));
-    if (this.activeIndex >= this.servers.length) {
-      this.activeIndex = 0;
-    }
+    this.remapActive(prevActiveUid, prevActiveIndex);
     if (autoSync !== undefined) {
       this.cachedAuto = autoSync;
     }
@@ -284,10 +324,10 @@ export class SyncConfig {
 
   removeServer(index: number): void {
     if (index >= 0 && index < this.servers.length) {
+      const prevActiveUid: string = this.activeUidRaw();
+      const prevActiveIndex: number = this.activeIndex;
       this.servers.splice(index, 1);
-      if (this.activeIndex >= this.servers.length) {
-        this.activeIndex = 0;
-      }
+      this.remapActive(prevActiveUid, prevActiveIndex);
     }
   }
 

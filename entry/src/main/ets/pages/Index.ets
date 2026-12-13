@@ -144,6 +144,8 @@ struct Index {
   @State hideAmount: boolean = true;
   /** 当前按下的记录卡片 id（-1 = 无）：按压态轻微缩放用，松手/取消时复位 */
   @State pressedRecordId: number = -1;
+  /** 按下时手指 screenY：移动超过阈值（开始滚动）即取消按压态 */
+  private pressedStartY: number = 0;
   /** 上方统计卡片是否折叠（控制行的折叠按钮常驻，保证可再次展开；v8 起持久化，重启后保持） */
   @State isTopCollapsed: boolean = false;
   @State isRefreshing: boolean = false;
@@ -169,6 +171,28 @@ struct Index {
   private pullHoldStart: number = 0;
   private pullCountdownTimer: number = -1;
   private pullSyncArmed: boolean = false;
+  /**
+   * 本次手势是否允许下拉刷新提示/倒计时/武装：仅当落指时列表已在最顶部
+   * 且处于正常状态（未刷新/未同步、无弹窗打开中、明细 Tab）才为 true。
+   * 列表中间滑动（手指下移只是回滚内容）绝不亮提示、不计时、不武装。
+   */
+  private pullEligible: boolean = false;
+  /**
+   * 本次手势的深拉已被取消（推回迟滞带以下 / 第二根手指落下）：松手后
+   * onRefresh 的旧兜底判定不得再同步，与提示文案「取消」语义一致。
+   * 下一次 Down / resetPullGesture 时清掉。
+   */
+  private pullCancelled: boolean = false;
+  /** 发起下拉手势的手指 id（-1 = 无）：多指时只认这根，其余忽略/取消 */
+  private pullTouchId: number = -1;
+  /**
+   * 日期/项目/明细选择弹窗打开中（双击防护，仿 addDialogOpening）：
+   * 打开时置位，弹窗关闭（确定/取消/点选/autoCancel）时复位；
+   * 同时纳入 pullEligible，弹窗期间不武装深拉。
+   */
+  private pickerDialogOpen: boolean = false;
+  /** 延时滚动代次令牌：新滚动/切 Tab/页面隐藏时递增，旧定时器到期直接作废 */
+  private scrollGen: number = 0;
   // 同步状态栏：kind 0=隐藏 1=拉取中 2=成功 3=失败；text 为展示文案
   @State syncBannerKind: number = 0;
   @State syncBannerText: string = '';
@@ -371,6 +395,7 @@ struct Index {
     // 复位瞬时状态：进详情时 Up 可能未送达（卡片保持缩放）、双击防护标记、导航涟漪中间态
     this.pressedRecordId = -1;
     this.resetPullGesture();
+    this.pullSyncArmed = false;
     this.navigating = false;
     this.addDialogOpening = false;
     this.navRippleIdx = -1;
@@ -407,7 +432,7 @@ struct Index {
       this.dataTick++;
       this.settingsRefreshTick++;
       this.loadData().then(() => {
-        if (pendingSearch && this.pageVisible && this.resultCount > 0) {
+        if (pendingSearch && this.pageVisible && this.currentTabIndex === 0 && this.resultCount > 0) {
           this.listScroller.scrollToIndex(0, false, ScrollAlign.START);
         }
       }).catch(() => {
@@ -432,6 +457,8 @@ struct Index {
       clearTimeout(this.searchTimer);
       this.searchTimer = -1;
     }
+    this.pullSyncArmed = false;
+    this.scrollGen++;
     this.resetPullGesture();
   }
 
@@ -455,6 +482,11 @@ struct Index {
       clearTimeout(this.refreshResetTimer);
       this.refreshResetTimer = -1;
     }
+    this.pullSyncArmed = false;
+    this.pickerDialogOpen = false;
+    this.scrollGen++;
+    this.refreshInFlight = false;
+    this.isRefreshing = false;
     this.resetPullGesture();
   }
 
@@ -728,6 +760,10 @@ struct Index {
 
   /** 统计卡片切换月份：delta = -1 上个月 / +1 下个月（搜索态箭头禁用，列表不按展示月过滤） */
   private changeStatMonth(delta: number): void {
+    // 首帧 loadData 初始化年月之前点箭头：statYear=0 会算出 0 年，直接忽略
+    if (this.statYear === 0 || this.statMonth === 0) {
+      return;
+    }
     if (this.searchMode) {
       return;
     }
@@ -845,15 +881,21 @@ struct Index {
       parts.push(g.datePart);
     }
     this.groupDateParts = parts;
+    // 日期锚点已不在当前分组里（同步删了那天/筛选变化）：清掉高亮，不留过期定位
+    if (this.selectedDate.length > 0 && parts.indexOf(this.selectedDate) < 0) {
+      this.selectedDate = '';
+    }
     this.resultCount = list.length;
     this.appliedSearchText = q;
     this.filterSubtotal = this.calcFilterSubtotal(list);
     this.dataSource.setData(groups);
     this.isEmpty = groups.length === 0;
     if (userInitiated && groups.length > 0) {
-      // 下一帧再滚，等 LazyForEach 换完数据源；页面已隐藏则不滚（返回时位置不跳）
+      // 下一帧再滚，等 LazyForEach 换完数据源；已切 Tab/页面隐藏/被更新的
+      // 滚动取代（scrollGen 变化）则不滚，避免在别的 Tab 下跳位置
+      const gen: number = ++this.scrollGen;
       setTimeout(() => {
-        if (this.pageVisible) {
+        if (gen === this.scrollGen && this.pageVisible && this.currentTabIndex === 0) {
           this.listScroller.scrollToIndex(0, false, ScrollAlign.START);
         }
       }, 80);
@@ -1028,6 +1070,9 @@ struct Index {
     this.pullMaxDelta = 0;
     this.pullLastMoveTime = 0;
     this.pullHoldStart = 0;
+    this.pullEligible = false;
+    this.pullCancelled = false;
+    this.pullTouchId = -1;
     this.isPulling = false;
     this.pullPhase = 0;
     this.pullCountdownSec = 2;
@@ -1045,6 +1090,13 @@ struct Index {
     this.pullPhase = 2;
     this.pullCountdownSec = 2;
     this.pullCountdownTimer = setInterval(() => {
+      // 手势资格中途失效（切 Tab/页面隐藏/弹窗打开）：整手势作废，不再武装
+      if (!this.pullEligible || this.currentTabIndex !== 0 || !this.pageVisible ||
+        this.pickerDialogOpen || this.addDialogOpening) {
+        this.pullSyncArmed = false;
+        this.resetPullGesture();
+        return;
+      }
       if (this.pullHoldStart <= 0) {
         this.stopPullCountdown();
         return;
@@ -1063,9 +1115,17 @@ struct Index {
     }, 100);
   }
 
-  /** 深度不足取消倒计时：回到浅拉提示，武装态一并解除（手指还在屏幕上） */
+  /**
+   * 深度不足取消倒计时：回到浅拉提示，武装态一并解除（手指还在屏幕上）。
+   * 同时清掉 pullMaxDelta 并置 pullCancelled：否则退到 65~79px 停住 2 秒
+   * 松手时，onRefresh 旧兜底（maxDelta>=100 且停住>=2s）仍会同步，
+   * 与「推回即取消」的提示语义矛盾。重新深拉达阈值时在 onTouch 清除取消标记。
+   */
   private cancelPullCountdown(): void {
     this.stopPullCountdown();
+    this.pullCancelled = true;
+    this.pullMaxDelta = 0;
+    this.pullSyncArmed = false;
     this.pullHoldStart = 0;
     this.pullCountdownSec = 2;
     if (this.pullPhase >= 2) {
@@ -1106,7 +1166,8 @@ struct Index {
     // 保留为兜底，覆盖倒计时定时器被系统节流等极端情况，两条路语义一致。
     const stillMs: number = Date.now() - this.pullLastMoveTime;
     const deepPull: boolean = this.pullSyncArmed ||
-      (this.pullMaxDelta >= PULL_DEEP_DISTANCE && stillMs >= PULL_DEEP_HOLD_MS);
+      (!this.pullCancelled && this.pullMaxDelta >= PULL_DEEP_DISTANCE &&
+        stillMs >= PULL_DEEP_HOLD_MS);
     try {
       if (deepPull) {
         // 深拉武装松手：与设置页「立即同步」同一入口 quickSync()，语义完全一致。
@@ -1177,6 +1238,12 @@ struct Index {
    * 每次打开前重建控制器，保证列表与最新数据一致。
    */
   private openDatePicker(): void {
+    // 初始化前（statYear=0）或已有弹窗打开中：忽略，避免双开叠两个弹窗
+    if (this.statYear === 0 || this.statMonth === 0 ||
+      this.pickerDialogOpen || this.addDialogOpening) {
+      return;
+    }
+    this.pickerDialogOpen = true;
     this.dateDialogController = new CustomDialogController({
       builder: DatePickDialog({
         months: this.buildRecordDays(),
@@ -1187,9 +1254,15 @@ struct Index {
         },
         onToday: () => {
           this.resetToToday();
+        },
+        onClosed: () => {
+          this.pickerDialogOpen = false;
         }
       }),
       autoCancel: true,
+      cancel: () => {
+        this.pickerDialogOpen = false;
+      },
       alignment: DialogAlignment.Center,
       customStyle: true,
       cornerRadius: 24
@@ -1281,10 +1354,13 @@ struct Index {
     if (idx >= 0) {
       this.selectedDate = key;
       // 滚动放到下一帧更可靠；执行时按日期键重算下标，
-      // 80ms 内轮询/改筛选换了分组也不会滚到错误位置
+      // 80ms 内轮询/改筛选换了分组也不会滚到错误位置；
+      // 已切 Tab/隐藏/被更新滚动取代则作废
+      const gen: number = ++this.scrollGen;
       setTimeout(() => {
         const freshIdx: number = this.groupDateParts.indexOf(key);
-        if (freshIdx >= 0 && this.pageVisible) {
+        if (gen === this.scrollGen && freshIdx >= 0 && this.pageVisible &&
+          this.currentTabIndex === 0) {
           this.listScroller.scrollToIndex(freshIdx, true, ScrollAlign.START);
         }
       }, 80);
@@ -1316,7 +1392,7 @@ struct Index {
    * 在弹窗关闭（保存/取消按钮/autoCancel）与 onPageShow 时复位。
    */
   private openAddRecordDialog(): void {
-    if (this.addDialogOpening) {
+    if (this.addDialogOpening || this.pickerDialogOpen) {
       return;
     }
     this.addDialogOpening = true;
@@ -1357,7 +1433,7 @@ struct Index {
             this.buildControlRow();
 
             // v17 下拉动态提示：浅拉引导 → 深拉倒计时 2/1 → 0 松手刷新（武装态橙色强调）
-            if (this.isPulling && !this.isRefreshing && this.pullPhase > 0) {
+            if (this.isPulling && this.pullEligible && !this.isRefreshing && this.pullPhase > 0) {
               Row() {
                 Text(this.pullPhase === 3 ? '0 · 松手刷新（同步服务端）' :
                   (this.pullPhase === 2 ? `保持下拉 · ${this.pullCountdownSec}` :
@@ -1434,6 +1510,15 @@ struct Index {
                       .onTouch((event: TouchEvent) => {
                         if (event.type === TouchType.Down) {
                           this.pressedRecordId = record.id;
+                          this.pressedStartY = event.touches.length > 0 ?
+                            event.touches[0].screenY : 0;
+                        } else if (event.type === TouchType.Move) {
+                          // 移动超过阈值 = 开始滚动/下拉，取消按压态不留缩放残影
+                          if (this.pressedRecordId === record.id &&
+                            event.touches.length > 0 &&
+                            Math.abs(event.touches[0].screenY - this.pressedStartY) > 10) {
+                            this.pressedRecordId = -1;
+                          }
                         } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
                           this.pressedRecordId = -1;
                         }
@@ -1470,29 +1555,79 @@ struct Index {
             })
             .onTouch((event: TouchEvent) => {
               if (event.type === TouchType.Down) {
+                // 多指：已有手势进行中时第二根手指落下 = 取消本次下拉，
+                // 不武装、松手兜底也不得同步（pullCancelled 挡住 onRefresh）
+                if (this.pullStartTime > 0) {
+                  this.pullSyncArmed = false;
+                  this.resetPullGesture();
+                  this.pullCancelled = true;
+                  return;
+                }
+                // 新手势先把上一手势的阶段/提示/倒计时清干净，不残留
+                this.stopPullCountdown();
+                this.pullPhase = 0;
+                this.pullCountdownSec = 2;
+                this.isPulling = false;
+                this.pullCancelled = false;
+                this.pullTouchId = event.changedTouches.length > 0 ?
+                  event.changedTouches[0].id : -1;
                 this.pullStartTime = Date.now();
                 this.pullStartY = event.touches[0].screenY;
                 this.pullLastMoveTime = Date.now();
                 this.pullMaxDelta = 0;
                 this.pullHoldStart = 0;
                 this.pullSyncArmed = false;
-              } else if (event.type === TouchType.Move && this.pullStartTime > 0) {
+                // 门控：只有落指时列表已在最顶部、且处于正常状态（未刷新/同步中、
+                // 无弹窗打开中、明细 Tab），本次手势才允许下拉提示/倒计时/武装。
+                // 列表中间滑动时手指下移只是回滚内容，不得亮提示（Jackie 2026-12-13 反馈）。
+                // 空列表 offset 为 0，同样允许下拉同步。
+                this.pullEligible = this.listScroller.currentOffset().yOffset <= 1 &&
+                  !this.isRefreshing && !this.refreshInFlight &&
+                  !this.addDialogOpening && !this.pickerDialogOpen && !this.navigating &&
+                  this.currentTabIndex === 0;
+              } else if (event.type === TouchType.Move && this.pullStartTime > 0 && this.pullEligible) {
+                // 只认发起手势的那根手指，其余手指的移动一律忽略
+                let touchY: number = 0;
+                let found: boolean = false;
+                for (const t of event.touches) {
+                  if (t.id === this.pullTouchId) {
+                    touchY = t.screenY;
+                    found = true;
+                    break;
+                  }
+                }
+                if (!found) {
+                  return;
+                }
+                // 手势中途列表离开顶部（如快速甩动后内容回弹滚动）：立即取消资格与提示，
+                // 本次手势剩余部分不再追踪，避免滚动中误亮倒计时。
+                if (this.listScroller.currentOffset().yOffset > 2) {
+                  this.pullEligible = false;
+                  this.pullMaxDelta = 0;
+                  this.cancelPullCountdown();
+                  this.isPulling = false;
+                  this.pullPhase = 0;
+                  return;
+                }
                 this.pullLastMoveTime = Date.now();
-                const delta: number = event.touches[0].screenY - this.pullStartY;
+                const delta: number = touchY - this.pullStartY;
                 if (delta > this.pullMaxDelta) {
                   this.pullMaxDelta = delta;
                 }
                 // 下拉超过 30px 才亮提示，避免轻微触碰就闪文案（只在 false→true 时赋值，少刷 @State）
                 if (delta > 30 && !this.isPulling) {
                   this.isPulling = true;
+                  this.pressedRecordId = -1;
                   if (this.pullPhase === 0) {
                     this.pullPhase = 1;
                   }
                 }
                 // v17 深拉倒计时：深度达阈值开始计时（微小移动不重置，只看深度）；
                 // 推回迟滞带以下取消倒计时/解除武装；归零前松手只走本地刷新，不同步。
+                // 取消后重新深拉达阈值 = 新一轮倒计时，清掉取消标记重新计时。
                 if (delta >= PULL_DEEP_DISTANCE) {
                   if (this.pullHoldStart <= 0) {
+                    this.pullCancelled = false;
                     this.pullHoldStart = Date.now();
                     this.startPullCountdown();
                   }
@@ -1500,18 +1635,30 @@ struct Index {
                   this.cancelPullCountdown();
                 }
               } else if (event.type === TouchType.Cancel) {
+                // 非发起手指的取消不影响本次手势
+                if (this.pullTouchId >= 0 && event.changedTouches.length > 0 &&
+                  event.changedTouches[0].id !== this.pullTouchId) {
+                  return;
+                }
                 // 手势被取消（不会触发刷新）：直接复位全部手势追踪量，武装态不保留
                 this.pullSyncArmed = false;
                 this.resetPullGesture();
               } else if (event.type === TouchType.Up) {
+                // 非发起手指抬起不结束本次手势
+                if (this.pullTouchId >= 0 && event.changedTouches.length > 0 &&
+                  event.changedTouches[0].id !== this.pullTouchId) {
+                  return;
+                }
                 // 松手：武装态（倒计时归零）转存 pullSyncArmed 供随后 onRefresh 消费；
-                // pullMaxDelta / pullLastMoveTime 留给 onRefresh 兜底判定，
+                // pullMaxDelta / pullLastMoveTime / pullCancelled 留给 onRefresh 兜底判定，
                 // 其 finally 会统一复位。这里只停倒计时、收提示，不清追踪量。
-                if (this.pullPhase === 3) {
+                if (this.pullEligible && this.pullPhase === 3 && !this.pullCancelled) {
                   this.pullSyncArmed = true;
                 }
                 this.stopPullCountdown();
                 this.pullStartTime = 0;
+                this.pullTouchId = -1;
+                this.pullEligible = false;
                 this.isPulling = false;
                 this.pullPhase = 0;
               }
@@ -1567,6 +1714,22 @@ struct Index {
       .height('100%')
       // 手指左右滑动页签时同步当前索引，保证悬浮导航高亮跟随
       .onChange((index: number) => {
+        // 切 Tab 先作废明细页的瞬时手势/定时器：下拉倒计时、按压态、搜索防抖、
+        // 延时滚动都不跨 Tab 残留（搜索词本身保留，切回明细时 applyFilter 生效）
+        this.resetPullGesture();
+        this.pullSyncArmed = false;
+        this.pressedRecordId = -1;
+        if (this.searchTimer >= 0) {
+          clearTimeout(this.searchTimer);
+          this.searchTimer = -1;
+        }
+        this.scrollGen++;
+        // 滑动切 Tab 时清掉旧涟漪；点按切 Tab 时涟漪目标就是新 Tab，保留动画
+        if (this.navRippleIdx !== index) {
+          this.navRippleIdx = -1;
+          this.navRippleScale = 1;
+          this.navRippleOpacity = 0;
+        }
         this.currentTabIndex = index;
         if (index === 0) {
           // 跨月跟随：常驻跨月后切回明细，结余框前进到新当前月
@@ -1724,6 +1887,10 @@ struct Index {
    * 先设涟漪起点（小、不透明），用 animateTo 驱动到放大并淡出，形成柔和扩散反馈。
    */
   private onNavItemClick(idx: number): void {
+    // 跳转详情中 / 点的就是当前 Tab：忽略，不重复 changeIndex、不重播涟漪
+    if (this.navigating || idx === this.currentTabIndex) {
+      return;
+    }
     this.currentTabIndex = idx;
     this.tabsController.changeIndex(idx);
     this.navRippleIdx = idx;
@@ -2105,7 +2272,11 @@ struct Index {
           }
           this.searchTimer = setTimeout(() => {
             this.searchTimer = -1;
-            this.applyFilter(true);
+            // 已切走 Tab / 页面隐藏则不执行（切 Tab 时本定时器已被清，
+            // 这里再兜一层）；搜索词保留，切回明细时由 onChange 的 applyFilter 生效
+            if (this.currentTabIndex === 0 && this.pageVisible) {
+              this.applyFilter(true);
+            }
           }, 250);
         });
 
@@ -2358,14 +2529,20 @@ struct Index {
 
   /** 打开项目多选弹窗（每次重建以传入最新选项与已选值） */
   private openProjectPicker(): void {
+    if (this.pickerDialogOpen || this.addDialogOpening) {
+      return;
+    }
+    this.pickerDialogOpen = true;
     this.projectDialogController = new CustomDialogController({
       builder: MultiSelectDialog({
         title: '选择项目（可多选）',
         options: this.projectOptions.slice(),
         selected: this.filterProjects.slice(),
-        onConfirm: (values: string[]) => { this.onProjectsConfirmed(values); }
+        onConfirm: (values: string[]) => { this.onProjectsConfirmed(values); },
+        onClosed: () => { this.pickerDialogOpen = false; }
       }),
       autoCancel: true,
+      cancel: () => { this.pickerDialogOpen = false; },
       alignment: DialogAlignment.Center,
       customStyle: true,
       cornerRadius: 24
@@ -2375,14 +2552,20 @@ struct Index {
 
   /** 打开明细多选弹窗 */
   private openDetailPicker(): void {
+    if (this.pickerDialogOpen || this.addDialogOpening) {
+      return;
+    }
+    this.pickerDialogOpen = true;
     this.detailDialogController = new CustomDialogController({
       builder: MultiSelectDialog({
         title: '选择明细（可多选）',
         options: this.detailOptions.slice(),
         selected: this.filterDetails.slice(),
-        onConfirm: (values: string[]) => { this.onDetailsConfirmed(values); }
+        onConfirm: (values: string[]) => { this.onDetailsConfirmed(values); },
+        onClosed: () => { this.pickerDialogOpen = false; }
       }),
       autoCancel: true,
+      cancel: () => { this.pickerDialogOpen = false; },
       alignment: DialogAlignment.Center,
       customStyle: true,
       cornerRadius: 24
@@ -2862,7 +3045,7 @@ struct Index {
   buildEmptyState() {
     Column() {
       Stack() {
-        Text(this.appliedSearchText.length > 0 ? '🔍' : '📋')
+        Text(this.isFilterActive() ? '🔍' : '📋')
           .fontSize(44);
       }
       .width(88)
@@ -2870,17 +3053,17 @@ struct Index {
       .borderRadius(44)
       .backgroundColor($r('app.color.surface_secondary'))
       .margin({ bottom: 16 });
-      Text(this.appliedSearchText.length > 0 ? '没有匹配的记录' : '暂无记录')
+      Text(this.isFilterActive() ? '没有匹配的记录' : '暂无记录')
         .fontSize(17)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.text_primary'))
         .margin({ bottom: 4 });
-      Text(this.appliedSearchText.length > 0 ?
-        '换个关键词试试，支持金额、项目、明细、备注' : '开始记下你的第一笔账吧')
+      Text(this.isFilterActive() ?
+        '试试调整筛选条件，或换个关键词（金额、项目、明细、备注）' : '开始记下你的第一笔账吧')
         .fontSize(14)
         .fontColor($r('app.color.text_secondary'))
         .textAlign(TextAlign.Center);
-      if (this.appliedSearchText.length === 0) {
+      if (!this.isFilterActive()) {
         Button('＋ 记一笔')
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
@@ -2928,16 +3111,32 @@ struct AddRecordDialog {
   onSaved?: () => void;
   /** 保存/取消按钮关闭时通知 Index 复位双击防护（autoCancel 关闭走控制器 cancel 回调） */
   onClosed?: () => void;
+  /** 关闭动作一次性守卫：连点保存/取消只执行第一次 */
+  private actionDone: boolean = false;
+
+  private claimAction(): boolean {
+    if (this.actionDone) {
+      return false;
+    }
+    this.actionDone = true;
+    return true;
+  }
 
   build() {
     Column() {
       AddRecordContent({
         detailVersion: this.detailVersion,
         onCancel: () => {
+          if (!this.claimAction()) {
+            return;
+          }
           this.onClosed?.();
           this.controller.close();
         },
         onSaved: () => {
+          if (!this.claimAction()) {
+            return;
+          }
           this.onSaved?.();
           this.onClosed?.();
           this.controller.close();
@@ -2970,13 +3169,27 @@ struct DatePickDialog {
   hideAmount: boolean = true;
   onPick?: (key: string) => void;
   onToday?: () => void;
+  /** 关闭动作（取消/点选/回到今天）时通知 Index 复位弹窗双击防护 */
+  onClosed?: () => void;
+  /** 关闭动作一次性守卫：连点只执行第一次 */
+  private actionDone: boolean = false;
   @State curYear: number = 0;
   @State curMonth: number = 0;
 
+  private claimAction(): boolean {
+    if (this.actionDone) {
+      return false;
+    }
+    this.actionDone = true;
+    return true;
+  }
+
   aboutToAppear(): void {
-    // 默认定位：锚点月 > 当前月（有记账）> 最近的有记账月
+    // 默认定位：锚点月（仍有记账）> 当前月（有记账）> 最近的有记账月；
+    // 锚点月已被同步删空时不能停在无记录的月份，走后面的兜底
     let target: string = '';
-    if (this.selectedDate.length >= 7) {
+    if (this.selectedDate.length >= 7 &&
+      this.findMonth(this.selectedDate.substring(0, 7)) !== undefined) {
       target = this.selectedDate.substring(0, 7);
     } else {
       const now = DateUtil.getCurrentYearMonth();
@@ -3111,6 +3324,10 @@ struct DatePickDialog {
           .textAlign(TextAlign.Start)
           .padding({ top: 10, bottom: 10 })
           .onClick(() => {
+            if (!this.claimAction()) {
+              return;
+            }
+            this.onClosed?.();
             this.controller.close();
           });
         Text('跳转日期')
@@ -3226,6 +3443,10 @@ struct DatePickDialog {
                 .backgroundColor(item.datePart === this.selectedDate ?
                   $r('app.color.surface_secondary') : Color.Transparent)
                 .onClick(() => {
+                  if (!this.claimAction()) {
+                    return;
+                  }
+                  this.onClosed?.();
                   this.onPick?.(item.datePart);
                   this.controller.close();
                 });
@@ -3251,6 +3472,10 @@ struct DatePickDialog {
         .margin({ bottom: 16 })
         .attributeModifier(new GlassDialogGhost())
         .onClick(() => {
+          if (!this.claimAction()) {
+            return;
+          }
+          this.onClosed?.();
           this.onToday?.();
           this.controller.close();
         });
@@ -3274,7 +3499,19 @@ struct MultiSelectDialog {
   options: string[] = [];
   selected: string[] = [];
   onConfirm?: (values: string[]) => void;
+  /** 关闭动作（取消/确定）时通知 Index 复位弹窗双击防护 */
+  onClosed?: () => void;
+  /** 关闭动作一次性守卫：连点确定/取消只执行第一次 */
+  private actionDone: boolean = false;
   @State picked: string[] = [];
+
+  private claimAction(): boolean {
+    if (this.actionDone) {
+      return false;
+    }
+    this.actionDone = true;
+    return true;
+  }
 
   aboutToAppear(): void {
     this.picked = this.selected.slice();
@@ -3302,7 +3539,13 @@ struct MultiSelectDialog {
           .width(56)
           .textAlign(TextAlign.Start)
           .padding({ top: 10, bottom: 10 })
-          .onClick(() => { this.controller.close(); });
+          .onClick(() => {
+            if (!this.claimAction()) {
+              return;
+            }
+            this.onClosed?.();
+            this.controller.close();
+          });
         Text(this.title)
           .fontSize(17)
           .fontWeight(FontWeight.Bold)
@@ -3318,6 +3561,10 @@ struct MultiSelectDialog {
           .textAlign(TextAlign.End)
           .padding({ top: 10, bottom: 10 })
           .onClick(() => {
+            if (!this.claimAction()) {
+              return;
+            }
+            this.onClosed?.();
             this.onConfirm?.(this.picked.slice());
             this.controller.close();
           });

@@ -52,6 +52,11 @@ struct ExportChartPage {
   /** 返回本页时重读数据（area3 L2 孤儿页）；首次 show 与 aboutToAppear 重叠则跳过 */
   onPageShow(): void {
     this.leftPage = false;
+    // 保存中（保存选择器盖住/返回本页）不重载：重载会销毁 Canvas、
+    // 复位 chartDrawn，截图保存流程随之失效
+    if (this.saving) {
+      return;
+    }
     if (!this.shownOnce) {
       this.shownOnce = true;
       return;
@@ -65,6 +70,31 @@ struct ExportChartPage {
 
   aboutToDisappear(): void {
     this.leftPage = true;
+  }
+
+  /** 系统返回键：保存中拦截（与顶部返回按钮同口径），其余走默认退页 */
+  onBackPress(): boolean {
+    if (this.saving) {
+      promptAction.showToast({ message: '保存中，请稍候', duration: 1500 });
+      return true;
+    }
+    if (this.leftPage) {
+      return true;
+    }
+    this.leftPage = true;
+    return false;
+  }
+
+  private goBack(): void {
+    if (this.saving) {
+      promptAction.showToast({ message: '保存中，请稍候', duration: 1500 });
+      return;
+    }
+    if (this.leftPage) {
+      return;
+    }
+    this.leftPage = true;
+    router.back();
   }
 
   async loadChartData(): Promise<void> {
@@ -203,6 +233,11 @@ struct ExportChartPage {
         fileIo.closeSync(tmpFile);
       }
 
+      // 弹出选择器前复查：截图/编码期间已离开本页就不再弹选择器盖住新页面
+      if (this.leftPage) {
+        fileIo.unlinkSync(tmpPath);
+        return;
+      }
       // 弹出保存选择器
       const saveOptions: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
       saveOptions.newFileNames = ['支出统计图.png'];
@@ -256,14 +291,7 @@ struct ExportChartPage {
         .backgroundColor(Color.Transparent) // v16: 图标按钮去圆底
         .width(40).height(40)
         .attributeModifier(new GlassIcon())
-        .onClick(() => {
-          if (this.saving) {
-            promptAction.showToast({ message: '保存中，请稍候', duration: 1500 });
-            return;
-          }
-          this.leftPage = true;
-          router.back();
-        });
+        .onClick(() => { this.goBack(); });
 
         Text('图表导出')
           .fontSize(18)

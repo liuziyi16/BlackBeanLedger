@@ -63,6 +63,8 @@ export class CategoryStore {
   /** 手动排序：项目 -> 明细顺序 */
   private orderDetail: Map<string, string[]> = new Map<string, string[]>();
   private loaded: boolean = false;
+  /** 共享初始化任务：并发 init() await 同一个 Promise，不重复读盘/互相覆盖 */
+  private initTask: Promise<void> | null = null;
   /**
    * v15：颜色版本。服务端分类/颜色刷新（apply）、
    * 本地缓存首次读入颜色、改名迁移颜色键时递增。
@@ -85,6 +87,21 @@ export class CategoryStore {
     if (this.loaded) {
       return;
     }
+    if (this.initTask !== null) {
+      await this.initTask;
+      return;
+    }
+    this.initTask = this.doInit(context);
+    try {
+      await this.initTask;
+    } finally {
+      // 成功后 loaded 已置位、任务可清；失败（prefs 打不开）同样清掉，
+      // 下次 init() 能重试，不会永远卡在已完成的空任务上
+      this.initTask = null;
+    }
+  }
+
+  private async doInit(context: Context): Promise<void> {
     try {
       this.prefs = await preferences.getPreferences(context, STORE_NAME);
     } catch (err) {
@@ -374,10 +391,12 @@ export class CategoryStore {
       this.serializeColors(this.colorDetail) + this.serializeColors(this.colorCat) +
       this.serializeColors(this.colorFlag) + this.serializeDetailMap(this.detailMap);
     const changed: boolean = afterStr !== beforeStr;
-    // v15：每次服务端分类/颜色刷新（refreshCategories -> apply）都递增版本，
-    // 界面 key 里的颜色版本随之变化，改色/换图标后旧组件必重建
-    this.colorVersion++;
-    if (this.prefs) {
+    // 只有真变化才递增颜色版本并落盘：无变化的刷新（轮询/同步每轮都来）
+    // 不再让界面 key 无谓变化、整列组件重建。改色/换图标属于真变化，照常递增。
+    if (changed) {
+      this.colorVersion++;
+    }
+    if (changed && this.prefs) {
       try {
         await this.prefs.put(KEY_EXPENSE, JSON.stringify(this.expense));
         await this.prefs.put(KEY_INCOME, JSON.stringify(this.income));

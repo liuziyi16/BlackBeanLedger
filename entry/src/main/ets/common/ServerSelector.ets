@@ -30,6 +30,8 @@ export class ServerSelector {
   private probing: boolean = false;
   /** 临时失败次数：服务器 uid -> 连续失败数，用于降权 */
   private failCount: Map<string, number> = new Map<string, number>();
+  /** 每台的探活序号：只有最新一轮探活能写回结果，慢的旧探活不覆盖新结果 */
+  private probeSeq: Map<string, number> = new Map<string, number>();
   private static readonly PROBE_INTERVAL_MS: number = 60 * 1000;
 
   private constructor() {
@@ -49,7 +51,11 @@ export class ServerSelector {
     }
     this.probeAll();
     this.probeTimer = setInterval((): void => {
-      this.probeAll();
+      // 定时探活只在已配置且自动同步开着时跑；关掉自动同步后不再后台打扰服务器
+      //（设置页手动「探活全部」/单台测试走 probeAll/probeServer，不受此门控）
+      if (this.config.isReady() && this.config.isAutoSync()) {
+        this.probeAll();
+      }
     }, ServerSelector.PROBE_INTERVAL_MS);
   }
 
@@ -82,14 +88,16 @@ export class ServerSelector {
     return this.snapshot();
   }
 
-  /** 探活单台：用轻量 /sync/rev 接口测往返耗时 */
+  /** 探活单台：用轻量 /sync/rev 接口测往返耗时（短超时 3s，不拖住选路） */
   private async probeOne(index: number, server: ServerEntry): Promise<ProbeResult> {
+    const seq: number = (this.probeSeq.get(server.uid) ?? 0) + 1;
+    this.probeSeq.set(server.uid, seq);
     const start: number = Date.now();
     let ok: boolean = false;
     if (server.url.length > 0 && server.key.length > 0) {
       try {
         const client: NocoClient = new NocoClient(server.url, server.key);
-        const rev = await client.rev();
+        const rev = await client.rev(3000);
         ok = rev.ok;
       } catch (e) {
         ok = false;
@@ -105,50 +113,73 @@ export class ServerSelector {
       alias: server.alias,
       url: server.url
     };
-    // 探活途中这台被删了：结果不再落表，免得删掉的服务器「复活」占位
-    let stillExists: boolean = false;
-    for (const s of this.config.getServers()) {
-      if (s.uid === server.uid) {
-        stillExists = true;
-        break;
-      }
-    }
-    if (stillExists) {
-      this.results.set(server.uid, result);
-      if (ok) {
-        this.failCount.delete(server.uid);
+    // 写回门控：仍是这台最新一轮探活，且当前配置里这台的 url/key
+    // 与探活时一致才落表。探活途中被删、改了地址/key、或已有更新一轮
+    // 探活在跑，旧结果一律丢弃，不复活已删台、不把旧地址的成败记到新地址头上。
+    if (this.probeSeq.get(server.uid) === seq) {
+      for (const cur of this.config.getServers()) {
+        if (cur.uid === server.uid && cur.url === server.url && cur.key === server.key) {
+          this.results.set(server.uid, result);
+          if (ok) {
+            this.failCount.delete(server.uid);
+          }
+          break;
+        }
       }
     }
     return result;
   }
 
-  /** 同步前选路：按排序依次复测前几位候选，直到一台可用；失败则按排序换下一台 */
+  /** 同步前选路：按排序依次复测前几位候选，直到一台可用；失败则按排序换下一台。
+   *  候选全程按 uid 携带：复测是异步的，途中删行/重排会让下标移位，
+   *  setActiveIndex 前必须按 uid 重新定位，绝不把旧下标写回去选错台。 */
   async selectBest(): Promise<number> {
     const servers: ServerEntry[] = this.config.getServers();
     if (servers.length === 0) {
       return -1;
     }
-    // 先按当前探活结果排序
-    const ordered: number[] = this.rankIndexes(servers);
+    // 先按当前探活结果排序，再转成 uid 列表（下标只在这一瞬间有效）
+    const orderedUids: string[] = this.rankIndexes(servers)
+      .map((idx: number): string => servers[idx].uid);
+    if (orderedUids.length === 0) {
+      // 没有一台配好：保持旧行为选 0 号（调用方 isReady 已先行拦截）
+      this.config.setActiveIndex(0);
+      return 0;
+    }
     // 依次复测排在前面的候选（最多 3 台），有一台可用就停；
     // 以前只复测首位，首位挂了会直接选中一台没复测过的，同步大概率失败
-    const candidates: number[] = ordered.slice(0, 3);
-    for (const idx of candidates) {
-      await this.probeOne(idx, servers[idx]);
-      const r: ProbeResult | undefined = this.results.get(servers[idx].uid);
-      if (r !== undefined && r.ok) {
+    const candidates: string[] = orderedUids.slice(0, 3);
+    for (const uid of candidates) {
+      // 复测前按 uid 取当前配置（途中被删就跳过，改了 url/key 就测新配置）
+      const curIdx: number = this.config.indexOfUid(uid);
+      if (curIdx < 0) {
+        continue;
+      }
+      const cur: ServerEntry = this.config.getServers()[curIdx];
+      await this.probeOne(curIdx, cur);
+      const r: ProbeResult | undefined = this.results.get(uid);
+      if (r !== undefined && r.ok && r.url === cur.url) {
         // v13：只在已复测成功的候选里选。旧逻辑复测后重新全排序，
         // 第 4 台若留有旧的「局域网+成功」记录会排到刚复测成功的
         // 公网服务器前面被选中，而它其实可能已不可达。
-        this.config.setActiveIndex(idx);
-        return idx;
+        const idx: number = this.config.indexOfUid(uid);
+        if (idx >= 0) {
+          this.config.setActiveIndex(idx);
+          return idx;
+        }
       }
     }
     // 候选全复测失败：仍选排序第一的尝试一次（探活失败不等于业务接口必失败），
     // 同步失败会 reportFailure 降权，下一轮轮询再选路重试。
-    const chosen: number = ordered.length > 0 ? ordered[0] : 0;
-    this.config.setActiveIndex(chosen);
-    return chosen;
+    // 第一名途中被删则顺位找下一名还存在的；全没了返回 -1。
+    for (const uid of orderedUids) {
+      const idx: number = this.config.indexOfUid(uid);
+      if (idx >= 0) {
+        this.config.setActiveIndex(idx);
+        return idx;
+      }
+    }
+    return -1;
   }
 
   /** 排序：可用优先 -> 局域网优先 -> 延迟低优先 -> 失败次数少优先 */
@@ -189,15 +220,20 @@ export class ServerSelector {
     return indexes;
   }
 
-  /** 同步/请求失败时调用：给当前服务器降权，下次选路会换一台 */
-  reportFailure(): void {
-    const uid: string = this.config.getActiveUid();
-    if (uid.length === 0) {
+  /**
+   * 同步/请求失败时调用：给失败的那台降权，下次选路会换一台。
+   * 传 uid 时只罚这一台（同步途中 active 可能已被切走，
+   * 不能把 A 的失败记到 B 头上）；传空串表示不知道是哪台，不罚；
+   * 不传才退回当前 active（旧调用兼容）。
+   */
+  reportFailure(uid?: string): void {
+    const target: string = uid !== undefined ? uid : this.config.getActiveUid();
+    if (target.length === 0 || this.config.indexOfUid(target) < 0) {
       return;
     }
-    const n: number = (this.failCount.get(uid) ?? 0) + 1;
-    this.failCount.set(uid, n);
-    const r: ProbeResult | undefined = this.results.get(uid);
+    const n: number = (this.failCount.get(target) ?? 0) + 1;
+    this.failCount.set(target, n);
+    const r: ProbeResult | undefined = this.results.get(target);
     if (r !== undefined) {
       r.ok = false;
     }
@@ -207,6 +243,8 @@ export class ServerSelector {
   forgetServer(uid: string): void {
     this.results.delete(uid);
     this.failCount.delete(uid);
+    // 删序号使在途探活的写回门控失效（seq 对不上），结果不会复活
+    this.probeSeq.delete(uid);
   }
 
   /** 清掉配置里已不存在的 uid 的残留结果（删除/换配置后的兜底） */

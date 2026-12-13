@@ -50,6 +50,8 @@ struct AdminFormDialog {
   projectNames: string[] = [];
   onConfirm?: (name: string, flag: string, project: string, done?: (ok: boolean) => void) => void;
   onDelete?: () => void;
+  /** 提交态变化通知父组件：提交中父组件拦截点外/返回关闭（autoCancel 动态关闭） */
+  onSubmittingChange?: (submitting: boolean) => void;
   /** 保存中状态：显示加载动画并禁用操作，成功后关弹框、失败恢复表单 */
   @State submitting: boolean = false;
   @State nameInput: string = '';
@@ -113,7 +115,9 @@ struct AdminFormDialog {
     }
     /** 进入提交态：显示加载动画；成功后关弹窗，失败恢复表单保留输入 */
     this.submitting = true;
+    this.onSubmittingChange?.(true);
     this.onConfirm?.(name, this.pickedFlag, this.pickedProject, (ok: boolean): void => {
+      this.onSubmittingChange?.(false);
       if (ok) {
         this.controller.close();
       } else {
@@ -135,7 +139,11 @@ struct AdminFormDialog {
       (label === '收入' ? $r('app.color.income_green') : $r('app.color.expense_red')) :
       $r('app.color.page_background'))
     .margin({ right: 10 })
+    .opacity(this.submitting ? 0.5 : 1)
     .onClick(() => {
+      if (this.submitting) {
+        return;
+      }
       this.pickedFlag = label;
     });
   }
@@ -160,6 +168,7 @@ struct AdminFormDialog {
         .fontColor($r('app.color.text_primary'))
         .placeholderColor($r('app.color.text_secondary'))
         .maxLength(12)
+        .enabled(!this.submitting)
         .width('100%')
         .backgroundColor($r('app.color.page_background'))
         .borderRadius(16)
@@ -189,6 +198,7 @@ struct AdminFormDialog {
           .fontColor($r('app.color.text_secondary'))
           .width('100%');
         Select(this.projectOptions)
+          .enabled(!this.submitting)
           .selected(this.projectIndex)
           .value(this.pickedProject.length > 0 ? this.pickedProject : '请选择项目（必选）')
           .fontColor(this.pickedProject.length > 0 ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
@@ -285,6 +295,8 @@ struct AdminConfirmDialog {
   message: string = '';
   okText: string = '确定';
   onConfirm?: () => void;
+  /** 点「取消」关闭时回调（点外/返回关闭走 controller 的 cancel） */
+  onDismiss?: () => void;
 
   build() {
     Column() {
@@ -314,6 +326,7 @@ struct AdminConfirmDialog {
           .margin({ right: 10 })
           .attributeModifier(new GlassDialogGhost())
           .onClick(() => {
+            this.onDismiss?.();
             this.controller.close();
           });
         Button(this.okText)
@@ -379,6 +392,10 @@ export struct CategoryAdminContent {
   /** loadTree 序号守卫（area5 M9）：只有最新一轮能写状态 */
   private loadSeq: number = 0;
   private loadInFlight: boolean = false;
+  /** 删除确认流程进行中（数记录 await + 确认框打开）：连点不叠第二个确认框 */
+  private deleteConfirmOpen: boolean = false;
+  /** 表单弹窗提交中：onWillDismiss 据此拦截点外/返回关闭 */
+  private formSubmitting: boolean = false;
   private loadingTick: number = -1;
   private loadingSignature: string = '';
   private formController: CustomDialogController = new CustomDialogController({
@@ -466,7 +483,7 @@ export struct CategoryAdminContent {
       this.maybeReloadOnEntry();
       return false;
     }
-    if (this.busy || this.isLoading) {
+    if (this.busy || this.isLoading || this.loadInFlight) {
       this.toast('正在刷新，请稍候');
       return false;
     }
@@ -763,7 +780,9 @@ export struct CategoryAdminContent {
         } else {
           // 后台刷新：保留旧数据，只提示，不换成错误页
           this.isLoading = false;
-          this.toast('未配置同步服务器，已保留旧数据');
+          if (this.activeTab === 2) {
+            this.toast('未配置同步服务器，已保留旧数据');
+          }
           console.error('分类后台刷新失败：未配置同步服务器');
         }
       }
@@ -780,8 +799,10 @@ export struct CategoryAdminContent {
           this.errorMsg = msg;
         } else {
           // 后台刷新失败：保留旧数据，只提示；不更新 lastLoadedTick，
-          // 下次切入还会重试
-          this.toast('刷新失败，已保留旧数据');
+          // 下次切入还会重试。已切走分类 Tab 时不 toast 打扰其他页
+          if (this.activeTab === 2) {
+            this.toast('刷新失败，已保留旧数据');
+          }
           console.error(`分类后台刷新失败：${msg}`);
         }
       } else {
@@ -805,7 +826,9 @@ export struct CategoryAdminContent {
       if (showLoading) {
         this.errorMsg = `加载分类失败：${err.message}`;
       } else {
-        this.toast('刷新失败，已保留旧数据');
+        if (this.activeTab === 2) {
+          this.toast('刷新失败，已保留旧数据');
+        }
         console.error(`分类后台刷新失败：${err.message}`);
       }
     } finally {
@@ -867,6 +890,7 @@ export struct CategoryAdminContent {
     if (!this.writeGuard()) {
       return;
     }
+    this.formSubmitting = false;
     this.formController = new CustomDialogController({
       builder: AdminFormDialog({
         mode: mode,
@@ -878,9 +902,19 @@ export struct CategoryAdminContent {
         onConfirm: (n: string, f: string, pj: string, done?: (ok: boolean) => void): void => {
           this.submitForm(mode, targetId, n, f, pj, done);
         },
-        onDelete: onDelete
+        onDelete: onDelete,
+        onSubmittingChange: (submitting: boolean): void => {
+          this.formSubmitting = submitting;
+        }
       }),
       autoCancel: true,
+      // 提交中不许点外/返回关掉表单（等效 autoCancel=false，autoCancel 本身
+      // 是构造期固定值，动态拦截走 onWillDismiss）；非提交中照常关闭
+      onWillDismiss: (action: DismissDialogAction): void => {
+        if (!this.formSubmitting) {
+          action.dismiss();
+        }
+      },
       alignment: DialogAlignment.Center,
       customStyle: true,
       cornerRadius: 24
@@ -909,15 +943,21 @@ export struct CategoryAdminContent {
     });
   }
 
-  private openConfirm(title: string, message: string, okText: string, onOk: () => void): void {
+  private openConfirm(title: string, message: string, okText: string, onOk: () => void,
+    onDismiss?: () => void): void {
     this.confirmController = new CustomDialogController({
       builder: AdminConfirmDialog({
         title: title,
         message: message,
         okText: okText,
-        onConfirm: onOk
+        onConfirm: onOk,
+        onDismiss: onDismiss
       }),
       autoCancel: true,
+      // 点外/返回关闭同样通知（删除确认据此清防重入标志）
+      cancel: (): void => {
+        onDismiss?.();
+      },
       alignment: DialogAlignment.Center,
       customStyle: true,
       cornerRadius: 24
@@ -1112,10 +1152,24 @@ export struct CategoryAdminContent {
     return rows;
   }
 
+  /** 删除确认统一入口：确认/取消/点外关闭都清防重入标志 */
+  private openDeleteConfirm(title: string, message: string, okText: string,
+    onOk: () => void): void {
+    this.deleteConfirmOpen = true;
+    this.openConfirm(title, message, okText, (): void => {
+      this.deleteConfirmOpen = false;
+      onOk();
+    }, (): void => {
+      this.deleteConfirmOpen = false;
+    });
+  }
+
   private async askDeleteProject(p: AdminProject): Promise<void> {
-    if (!this.writeGuard()) {
+    if (this.deleteConfirmOpen || !this.writeGuard()) {
       return;
     }
+    // 数记录的 await 期间就占住标志，连点不并发开两个确认框
+    this.deleteConfirmOpen = true;
     const n: number = p.details.length;
     // 删除前先数本地有多少条记录在用这个项目名，确认时说清楚影响范围。
     // 产品选择（最不破坏数据）：记录不删除、不改写，保留原项目名，
@@ -1126,22 +1180,27 @@ export struct CategoryAdminContent {
     } catch (e) {
       recordCount = 0;
     }
+    // await 期间切走了分类 Tab：不再把确认框弹到其他页上
+    if (this.activeTab !== 2) {
+      this.deleteConfirmOpen = false;
+      return;
+    }
     const recordNote: string = recordCount > 0 ?
       `有 ${recordCount} 条历史记录使用该项目名，记录不会被删除，会保留原项目名，仍可查看和筛选。` : '';
     if (n > 0) {
-      this.openConfirm('删除项目',
+      this.openDeleteConfirm('删除项目',
         `该项目下有 ${n} 个明细，将一并删除。${recordNote}`,
         '确认删除', (): void => {
           this.doDeleteProject(p.id, true);
         });
     } else if (recordCount > 0) {
-      this.openConfirm('删除项目',
+      this.openDeleteConfirm('删除项目',
         `确认删除项目「${p.name}」？${recordNote}`,
         '确认删除', (): void => {
           this.doDeleteProject(p.id, false);
         });
     } else {
-      this.openConfirm('删除项目', `确认删除项目「${p.name}」？`, '确认删除', (): void => {
+      this.openDeleteConfirm('删除项目', `确认删除项目「${p.name}」？`, '确认删除', (): void => {
         this.doDeleteProject(p.id, false);
       });
     }
@@ -1163,7 +1222,7 @@ export struct CategoryAdminContent {
       if (!res.ok) {
         if (res.needCascade && !force) {
           // 本地树过期（别处刚加了明细）时以服务端数字为准，再确认一次
-          this.openConfirm('删除项目',
+          this.openDeleteConfirm('删除项目',
             `该项目下有 ${res.detailCount} 个明细，将一并删除`, '仍然删除', (): void => {
               this.doDeleteProject(id, true);
             });
@@ -1186,9 +1245,10 @@ export struct CategoryAdminContent {
   }
 
   private async askDeleteDetail(d: AdminDetail, p: AdminProject): Promise<void> {
-    if (!this.writeGuard()) {
+    if (this.deleteConfirmOpen || !this.writeGuard()) {
       return;
     }
+    this.deleteConfirmOpen = true;
     // 同项目删除：记录保留原明细名，不删除、不改写；先数清本地影响条数再确认
     let recordCount: number = 0;
     try {
@@ -1197,10 +1257,14 @@ export struct CategoryAdminContent {
     } catch (e) {
       recordCount = 0;
     }
+    if (this.activeTab !== 2) {
+      this.deleteConfirmOpen = false;
+      return;
+    }
     const message: string = recordCount > 0 ?
       `确认删除明细「${d.name}」？有 ${recordCount} 条历史记录使用了该明细，记录不会被删除，会保留原明细名。` :
       `确认删除明细「${d.name}」？`;
-    this.openConfirm('删除明细', message, '确认删除', (): void => {
+    this.openDeleteConfirm('删除明细', message, '确认删除', (): void => {
       this.doDeleteDetail(d.id, false);
     });
   }
@@ -1219,7 +1283,7 @@ export struct CategoryAdminContent {
       const res: AdminOpResult = await client.adminDeleteDetail(id, force);
       if (!res.ok) {
         if (res.inUse > 0 && !force) {
-          this.openConfirm('删除明细',
+          this.openDeleteConfirm('删除明细',
             `有 ${res.inUse} 条记账记录使用了该明细，确认后仍要删除？`, '仍然删除', (): void => {
               this.doDeleteDetail(id, true);
             });

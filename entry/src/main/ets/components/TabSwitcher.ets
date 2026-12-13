@@ -68,7 +68,7 @@ export struct TabSwitcher {
       .borderRadius(20)
       .backgroundColor(this.currentType === 'expense' ? this.selectedBg('expense') : Color.Transparent)
       .animation({ duration: 220, curve: Curve.EaseOut })
-      .onClick(() => this.onChange?.('expense'));
+      .onClick(() => { if (this.currentType !== 'expense') { this.onChange?.('expense'); } });
 
       // 收入 Tab
       Column() {
@@ -84,7 +84,7 @@ export struct TabSwitcher {
       .borderRadius(20)
       .backgroundColor(this.currentType === 'income' ? this.selectedBg('income') : Color.Transparent)
       .animation({ duration: 220, curve: Curve.EaseOut })
-      .onClick(() => this.onChange?.('income'));
+      .onClick(() => { if (this.currentType !== 'income') { this.onChange?.('income'); } });
     }
     .width('100%')
     .backgroundColor($r('app.color.surface_secondary'))
