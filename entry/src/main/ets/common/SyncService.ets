@@ -26,6 +26,15 @@ export interface SyncResult {
   /** 本轮两边都改过的冲突条数（本地版本已另存为冲突副本） */
   conflicts: number;
   message: string;
+  /** true = 本轮没跑成是因为已有同步/轮询在进行（不是失败）。
+   *  message 仍是「同步进行中」，Index 现有文案匹配不受影响。 */
+  busy: boolean;
+}
+
+/** 分类刷新结果：ok=拉取成功，changed=缓存真有变化（界面才需刷新） */
+export interface CategoryRefreshOutcome {
+  ok: boolean;
+  changed: boolean;
 }
 
 /** 远端合并结果（ArkTS 要求具名接口，不能用内联对象字面量类型） */
@@ -77,6 +86,11 @@ export class SyncService {
   private syncListeners: (() => void)[] = [];
   /** 轮询选路/问 rev 进行中标记：探活慢时防 30 秒定时器叠加并发轮询 */
   private polling: boolean = false;
+  /** 分类刷新在途任务（同 uid 合并共用一份）与其 uid / 代次 */
+  private catRefreshTask: Promise<CategoryRefreshOutcome> | null = null;
+  private catRefreshUid: string = '';
+  private catRefreshUrl: string = '';
+  private catRefreshGen: number = 0;
   /** 上一轮同步尝试的结束时刻与成败（轮询补推失败退避用，内存态即可） */
   private lastAttemptAt: number = 0;
   private lastAttemptOk: boolean = true;
@@ -126,11 +140,11 @@ export class SyncService {
     return this.selector;
   }
 
-  private emptyResult(ok: boolean, message: string): SyncResult {
+  private emptyResult(ok: boolean, message: string, busy: boolean = false): SyncResult {
     const r: SyncResult = {
       ok: ok, pushed: 0, pushedNew: 0, pushedUpdated: 0, pushedDeleted: 0,
       pulled: 0, pulledNew: 0, pulledUpdated: 0, skipped: 0, removed: 0,
-      conflicts: 0, message: message
+      conflicts: 0, message: message, busy: busy
     };
     return r;
   }
@@ -207,8 +221,19 @@ export class SyncService {
    * 不再区分增量/全量窗口。
    */
   async sync(full: boolean): Promise<SyncResult> {
+    // 与轮询互斥：轮询正在 selectBest/问 rev 时手动同步不并发跑，
+    // 免得两边同时选路切 active、client 指向与记账 uid 对不上。
+    // 返回 busy 标记（文案不变），调用方按「已有同步在进行」处理。
+    if (this.running || this.polling) {
+      return this.emptyResult(false, '同步进行中', true);
+    }
+    return this.syncInternal(full);
+  }
+
+  /** 真正执行一轮同步；轮询路径已持有 polling 标记，走这里绕过上面的互斥检查 */
+  private async syncInternal(full: boolean): Promise<SyncResult> {
     if (this.running) {
-      return this.emptyResult(false, '同步进行中');
+      return this.emptyResult(false, '同步进行中', true);
     }
     if (!this.config.isReady()) {
       return this.emptyResult(false, '请先在设置里填写服务器地址和 API Key');
@@ -230,12 +255,15 @@ export class SyncService {
     let shouldNotify: boolean = false;
     const problems: string[] = [];
     const warnings: string[] = [];
+    // 本轮实际使用的服务器 uid（选路后捕获）：失败降权只罚这一台
+    let syncUid: string = '';
     try {
       // 选路在 try 内：选路抛错也走 finally 复位 running，
       // 不会让同步永久卡在「同步进行中」（旧版 selectBest 在 try 外）
       await this.selector.selectBest();
       const client: NocoClient = new NocoClient(this.config.getServerUrl(), this.config.getApiKey());
       const serverUid: string = this.config.getActiveUid();
+      syncUid = serverUid;
 
       // 同步开始前先记下服务端 rev：成功后只消费到这个版本。
       // 同步途中到达的远端变更 rev 会再变，下一轮轮询能发现，不会被吞。
@@ -250,9 +278,12 @@ export class SyncService {
       }
 
       // ---------- 0. 刷新分类 + 拉全量快照 ----------
-      const catOk: boolean = await this.refreshCategories();
-      categoriesRefreshed = catOk;
-      if (!catOk) {
+      // 用本轮捕获的 client/uid 刷分类，不在刷新途中重读 active（可能已被切走）；
+      // 只有缓存真变化才算 categoriesRefreshed 触发界面通知
+      const catOutcome: CategoryRefreshOutcome =
+        await this.refreshCategoriesOutcome(client, serverUid);
+      categoriesRefreshed = catOutcome.changed;
+      if (!catOutcome.ok) {
         warnings.push('分类刷新失败');
       }
       const snapshot: ListResult = await client.list('');
@@ -624,7 +655,7 @@ export class SyncService {
         ok: ok, pushed: pushed, pushedNew: pushedNew, pushedUpdated: pushedUpdated,
         pushedDeleted: pushedDeleted, pulled: pulled, pulledNew: pulledNew,
         pulledUpdated: pulledUpdated, skipped: skipped,
-        removed: removed, conflicts: conflicts, message: msg
+        removed: removed, conflicts: conflicts, message: msg, busy: false
       };
       // v15：ok 且本地有变化才通知（分类刷新也算，即使记录没变）；
       // 实际通知放在 finally 里 running 复位之后，监听者里再触发
@@ -633,8 +664,9 @@ export class SyncService {
       return result;
     } catch (e) {
       const err = e as Error;
-      // 当前服务器请求失败，降权；下次同步选路会自动换一台
-      this.selector.reportFailure();
+      // 本轮那台服务器请求失败，降权；下次同步选路会自动换一台。
+      // 按捕获的 uid 罚，同步途中 active 被切走也不误伤新台。
+      this.selector.reportFailure(syncUid);
       const msg: string = `同步失败：${err.message}`;
       try {
         await this.config.recordSync(false, msg);
@@ -646,7 +678,7 @@ export class SyncService {
         ok: false, pushed: pushed, pushedNew: pushedNew, pushedUpdated: pushedUpdated,
         pushedDeleted: pushedDeleted, pulled: pulled, pulledNew: pulledNew,
         pulledUpdated: pulledUpdated, skipped: skipped,
-        removed: removed, conflicts: conflicts, message: msg
+        removed: removed, conflicts: conflicts, message: msg, busy: false
       };
       return result;
     } finally {
@@ -665,19 +697,83 @@ export class SyncService {
    * 抽成公开方法，除了同步流程调用，分类维护页 CRUD 成功后来一发，
    * 记账页的「分类 / 明细」下拉立刻就能选到新加的项 / 新改的名。
    * 失败只返回 false，不抛 —— 分类刷新失败不该阻断记账与同步。
+   * 返回值是「缓存是否真有变化」（CategoryStore.apply 的 changed），
+   * 拉取成功但无变化也返回 false，界面据此决定要不要刷新。
    *
    * v13：校验 ok；字段缺失传 undefined（保留旧缓存），
    * 明确空数组原样传（删光就清空，不再复活已删分类）。
    */
   async refreshCategories(): Promise<boolean> {
+    const outcome: CategoryRefreshOutcome = await this.refreshCategoriesOutcome();
+    return outcome.changed;
+  }
+
+  /**
+   * 分类刷新（带结果区分）：在途合并 + 代次 + uid 变化丢弃。
+   *
+   * - 同一 uid 已有刷新在途：直接共用同一任务，不并发打两份 /cats；
+   * - 不同 uid 的新请求：代次递增使在途旧结果作废，排在旧任务后执行；
+   * - 拉取途中 active uid 变了（切服务器/删台）：旧台的分类不落缓存。
+   * capturedClient/capturedUid 由同步流程传入本轮捕获值，
+   * 不传则在入口捕获当前 active，之后全程只用捕获值。
+   */
+  private refreshCategoriesOutcome(capturedClient?: NocoClient,
+    capturedUid?: string): Promise<CategoryRefreshOutcome> {
     if (!this.config.isReady()) {
-      return false;
+      const none: CategoryRefreshOutcome = { ok: false, changed: false };
+      return Promise.resolve(none);
     }
-    const client: NocoClient = new NocoClient(this.config.getServerUrl(), this.config.getApiKey());
+    const uid: string = capturedUid !== undefined ? capturedUid : this.config.getActiveUid();
+    const client: NocoClient = capturedClient !== undefined ? capturedClient :
+      new NocoClient(this.config.getServerUrl(), this.config.getApiKey());
+    if (this.catRefreshTask !== null && this.catRefreshUid === uid &&
+      this.catRefreshUrl === client.getBaseUrl()) {
+      return this.catRefreshTask;
+    }
+    if (this.catRefreshTask !== null) {
+      // 换台刷新：作废在途旧代次，旧任务收尾后跑新台的
+      const chainGen: number = ++this.catRefreshGen;
+      const prev: Promise<CategoryRefreshOutcome> = this.catRefreshTask;
+      const chained: Promise<CategoryRefreshOutcome> = prev.then(
+        (_prev: CategoryRefreshOutcome): Promise<CategoryRefreshOutcome> => {
+          // 排队期间又来了更新的请求：这一代直接跳过，不落缓存
+          if (this.catRefreshGen !== chainGen) {
+            const skipped: CategoryRefreshOutcome = { ok: false, changed: false };
+            return Promise.resolve(skipped);
+          }
+          return this.startCategoryRefresh(client, uid);
+        });
+      this.catRefreshTask = chained;
+      this.catRefreshUid = uid;
+      this.catRefreshUrl = client.getBaseUrl();
+      return chained;
+    }
+    return this.startCategoryRefresh(client, uid);
+  }
+
+  private startCategoryRefresh(client: NocoClient,
+    uid: string): Promise<CategoryRefreshOutcome> {
+    const gen: number = ++this.catRefreshGen;
+    const task: Promise<CategoryRefreshOutcome> = this.doRefreshCategories(client, uid, gen);
+    this.catRefreshTask = task;
+    this.catRefreshUid = uid;
+    this.catRefreshUrl = client.getBaseUrl();
+    return task;
+  }
+
+  private async doRefreshCategories(client: NocoClient, uid: string,
+    gen: number): Promise<CategoryRefreshOutcome> {
     try {
       const detail: CatsDetail = await client.catsDetail();
+      // 代次被更新请求作废，或 active 已切到别的台：丢弃，不落缓存
+      if (gen !== this.catRefreshGen || this.config.getActiveUid() !== uid ||
+        this.config.getServerUrl() !== client.getBaseUrl()) {
+        const dropped: CategoryRefreshOutcome = { ok: false, changed: false };
+        return dropped;
+      }
       if (detail === undefined || detail === null || detail.ok !== true) {
-        return false;
+        const bad: CategoryRefreshOutcome = { ok: false, changed: false };
+        return bad;
       }
       const expCats: string[] | undefined = detail.expense !== undefined &&
         detail.expense !== null ? detail.expense : undefined;
@@ -687,11 +783,19 @@ export class SyncService {
         detail.detail !== null ? detail.detail : undefined;
       const allCats: string[] | undefined = detail.full !== undefined &&
         detail.full !== null ? detail.full : undefined;
-      await this.categoryStore.apply(expCats, incCats, detCats, allCats,
+      const changed: boolean = await this.categoryStore.apply(expCats, incCats, detCats, allCats,
         detail.color_detail, detail.color_cat, detail.color_flag, detail.detail_map);
-      return true;
+      const done: CategoryRefreshOutcome = { ok: true, changed: changed };
+      return done;
     } catch (e) {
-      return false;
+      const failed: CategoryRefreshOutcome = { ok: false, changed: false };
+      return failed;
+    } finally {
+      if (gen === this.catRefreshGen) {
+        this.catRefreshTask = null;
+        this.catRefreshUid = '';
+        this.catRefreshUrl = '';
+      }
     }
   }
 
@@ -838,12 +942,14 @@ export class SyncService {
     try {
       await this.selector.selectBest();
       const client: NocoClient = new NocoClient(this.config.getServerUrl(), this.config.getApiKey());
+      const pollUid: string = this.config.getActiveUid();
       const info: RevInfo = await client.rev();
       if (info.ok !== true || info.rev === undefined || info.rev === null) {
         return false;
       }
       revStr = info.rev;
-      lastRev = await this.config.getLastRevFor(this.config.getActiveUid());
+      // rev 按问的那台记账：await 期间 active 被切走也不串台
+      lastRev = await this.config.getLastRevFor(pollUid);
     } catch (e) {
       return false;
     }
@@ -862,7 +968,8 @@ export class SyncService {
       // rev 变化（远端有新数据）时不受退避限制。
       return false;
     }
-    const r: SyncResult = await this.sync(false);
+    // 已持有 polling 标记，走内部入口（公开 sync 会被互斥检查挡回 busy）
+    const r: SyncResult = await this.syncInternal(false);
     return r.ok;
   }
 

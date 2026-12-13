@@ -41,7 +41,9 @@ struct RecordDetailPage {
   private settingsStore: preferences.Preferences | null = null;
   /** 同步完成（本地数据有变）时重读本条；被删则提示并返回（area3 M6） */
   private syncListener: () => void = () => {
-    if (!this.leftPage && !this.busy && this.recordId > 0) {
+    // 删除确认框打开时不重读：同步把本条删了也等用户先处理确认框，
+    // 不在框下 toast + 退页、把确认框留在已退出的页面上
+    if (!this.leftPage && !this.busy && !this.deleteDialogOpen && this.recordId > 0) {
       this.loadRecord(this.recordId, true);
     }
   };
@@ -219,7 +221,7 @@ struct RecordDetailPage {
   }
 
   private async deleteRecord(): Promise<void> {
-    if (!this.record || this.busy || this.loading) {
+    if (!this.record || this.busy || this.loading || this.leftPage) {
       return;
     }
     this.busy = true;
@@ -228,10 +230,12 @@ struct RecordDetailPage {
       // v13：删除和保存一样触发静默同步，墓碑尽快推到服务端；
       // 没网时墓碑留在本地，恢复网络后轮询会自动补推。
       this.autoSyncAfterDelete();
-      if (!this.leftPage) {
-        promptAction.showToast({ message: '删除成功', duration: 2000 });
-        this.finishAndBack();
+      // await 期间可能已离开：复查后再 toast/退页，不二次弹掉下一层
+      if (this.leftPage) {
+        return;
       }
+      promptAction.showToast({ message: '删除成功', duration: 2000 });
+      this.finishAndBack();
     } catch (err) {
       const e = err as Error;
       if (e.message === '记录已不存在') {

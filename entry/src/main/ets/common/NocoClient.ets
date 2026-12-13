@@ -265,6 +265,11 @@ export class NocoClient {
     this.apiKey = apiKey;
   }
 
+  /** 本 client 指向的地址（分类刷新合并/丢弃判断用，不含 key） */
+  getBaseUrl(): string {
+    return this.baseUrl;
+  }
+
   /**
    * CF Tunnel 只把 /add* 转发给本服务，其余业务路径会落到 NocoDB 上变 404。
    * 所以同步接口在客户端统一改写成 /add/* 前缀，服务端两种路径都认。
@@ -282,7 +287,8 @@ export class NocoClient {
     return `${this.baseUrl}${p}${sep}k=${encodeURIComponent(this.apiKey)}`;
   }
 
-  private async request(url: string, method: http.RequestMethod, body: string): Promise<string> {
+  private async request(url: string, method: http.RequestMethod, body: string,
+    timeoutMs?: number): Promise<string> {
     const req: http.HttpRequest = http.createHttp();
     try {
       const header: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -291,8 +297,9 @@ export class NocoClient {
         header: header,
         // sidecar 冷缓存（重启后首次查 NocoDB 元数据）实测要 20s+，
         // 阅读超时留足余量，避免"测试连接/首次同步"被误判为连不上。
-        connectTimeout: 15000,
-        readTimeout: 45000,
+        // timeoutMs 只给探活路径传短超时（3s）；业务请求不传，保持长超时
+        connectTimeout: timeoutMs !== undefined && timeoutMs > 0 ? timeoutMs : 15000,
+        readTimeout: timeoutMs !== undefined && timeoutMs > 0 ? timeoutMs : 45000,
         expectDataType: http.HttpDataType.STRING
       };
       if (body.length > 0) {
@@ -352,9 +359,12 @@ export class NocoClient {
     return JSON.parse(text) as CatsDetail;
   }
 
-  /** 轻量版本探针：只回几十字节，变了才需要拉数据 */
-  async rev(): Promise<RevInfo> {
-    const text: string = await this.request(this.withKey('/sync/rev'), http.RequestMethod.GET, '');
+  /** 轻量版本探针：只回几十字节，变了才需要拉数据。
+   *  timeoutMs 仅探活路径（ServerSelector.probeOne）传 3000，
+   *  同步/轮询的业务 rev 不传，走默认长超时。 */
+  async rev(timeoutMs?: number): Promise<RevInfo> {
+    const text: string = await this.request(this.withKey('/sync/rev'), http.RequestMethod.GET, '',
+      timeoutMs);
     return JSON.parse(text) as RevInfo;
   }
 

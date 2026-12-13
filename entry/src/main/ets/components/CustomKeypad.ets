@@ -8,6 +8,28 @@ export struct CustomKeypad {
   @Link expression: string;
   @Link preview: string;
   onComplete?: (value: number) => void;
+  /** 调用方保存中可关掉键盘：所有按键（含完成）一律不响应 */
+  @Prop enabled: boolean = true;
+  /** 已提交闩锁：完成点过一次后锁住，防连点重复提交；
+   *  调用方重置 expression 后自动解锁（表达式与提交时不同即视为新一轮输入） */
+  @State submitted: boolean = false;
+  private submittedExpr: string = '';
+
+  /** 闩锁是否仍生效（纯判断，供 build 的 enabled 用；表达式被重置即失效） */
+  private latchActive(): boolean {
+    return this.submitted && this.expression === this.submittedExpr;
+  }
+
+  private inputLocked(): boolean {
+    if (!this.enabled) {
+      return true;
+    }
+    if (this.submitted && this.expression !== this.submittedExpr) {
+      this.submitted = false;
+      this.submittedExpr = '';
+    }
+    return this.submitted;
+  }
 
   build() {
     Column() {
@@ -46,6 +68,7 @@ export struct CustomKeypad {
           .borderRadius(16)
           .backgroundColor($r('app.color.accent_orange'))
           .attributeModifier(new GlassKey())
+          .enabled(this.enabled && !this.latchActive())
           .onClick(() => this.onDone())
       }
     }
@@ -67,12 +90,16 @@ export struct CustomKeypad {
       .borderRadius(16)
       .backgroundColor(bgColor ?? $r('app.color.keypad_btn_background'))
       .attributeModifier(new GlassKey())
+      .enabled(this.enabled && !this.latchActive())
       .onClick(onClick)
   }
 
   // ==================== 键盘事件处理 ====================
 
   private onDigit(digit: string): void {
+    if (this.inputLocked()) {
+      return;
+    }
     // 表达式总长上限 12，避免无限输入；每段数字最多 2 位小数（与 onDecimal 同一套分段规则）
     if (this.expression.length >= 12) {
       return;
@@ -94,7 +121,7 @@ export struct CustomKeypad {
   }
 
   private onOperator(op: string): void {
-    if (this.expression === '') {
+    if (this.inputLocked() || this.expression === '') {
       return;
     }
     const lastChar = this.expression[this.expression.length - 1];
@@ -102,13 +129,19 @@ export struct CustomKeypad {
       this.expression = this.expression.substring(0, this.expression.length - 1) + op;
     } else if (lastChar === '.') {
       this.expression = this.expression.substring(0, this.expression.length - 1) + op;
-    } else {
+    } else if (this.expression.length < 12) {
+      // 与 onDigit 同一总长上限；替换末尾运算符不增长，上面两支不受限
       this.expression += op;
+    } else {
+      return;
     }
     this.preview = '';
   }
 
   private onDecimal(): void {
+    if (this.inputLocked()) {
+      return;
+    }
     let lastOpIndex = -1;
     for (let i = this.expression.length - 1; i >= 0; i--) {
       if (this.expression[i] === '+' || this.expression[i] === '-') {
@@ -121,14 +154,24 @@ export struct CustomKeypad {
       return;
     }
     if (currentNum === '') {
+      // '0.' 一次加 2 个字符，总长上限 12 同样要守
+      if (this.expression.length + 2 > 12) {
+        return;
+      }
       this.expression += '0.';
     } else {
+      if (this.expression.length >= 12) {
+        return;
+      }
       this.expression += '.';
     }
     this.preview = '';
   }
 
   private onDelete(): void {
+    if (this.inputLocked()) {
+      return;
+    }
     if (this.expression.length > 0) {
       this.expression = this.expression.substring(0, this.expression.length - 1);
       this.updatePreview();
@@ -136,6 +179,9 @@ export struct CustomKeypad {
   }
 
   private onDone(): void {
+    if (this.inputLocked()) {
+      return;
+    }
     let expr = this.expression;
     if (expr === '') {
       return;
@@ -151,6 +197,9 @@ export struct CustomKeypad {
     if (result < 0) {
       return;
     }
+    // 先上闩再回调：回调里连点/重入都不会二次提交
+    this.submitted = true;
+    this.submittedExpr = this.expression;
     this.onComplete?.(result);
   }
 

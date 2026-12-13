@@ -96,6 +96,9 @@ export struct StatsContent {
   @State displayExpense: number = 0;
   @State displayIncome: number = 0;
   private countTimer: number = -1;
+  /** Canvas 延时绘制定时器 id，aboutToDisappear 时一并取消 */
+  private drawTimer: number = -1;
+  private trendDrawTimer: number = -1;
   /** 当前选中的主 Tab 索引（由外层 Index 传入）；切到统计页（=1）时重新加载（v15 H1/H2） */
   @Prop @Watch('onActiveTabChanged') activeTab: number = 0;
   /**
@@ -167,6 +170,20 @@ export struct StatsContent {
 
   onPageHide(): void {
     this.stopCountAnimation(true);
+  }
+
+  aboutToDisappear(): void {
+    // 停全部定时器：数字滚动 interval + 两处延时绘制，
+    // 不再写已销毁组件的 @State / 对已销毁 Canvas 绘制
+    this.stopCountAnimation(false);
+    if (this.drawTimer >= 0) {
+      clearTimeout(this.drawTimer);
+      this.drawTimer = -1;
+    }
+    if (this.trendDrawTimer >= 0) {
+      clearTimeout(this.trendDrawTimer);
+      this.trendDrawTimer = -1;
+    }
   }
 
   /** 停数字滚动；snap=true 时把显示值落到目标值，避免冻在动画中间值显示错钱 */
@@ -540,7 +557,11 @@ export struct StatsContent {
       this.buildTrendPoints();
       this.comparison = this.computeComparison();
 
-      setTimeout(() => {
+      if (this.drawTimer >= 0) {
+        clearTimeout(this.drawTimer);
+      }
+      this.drawTimer = setTimeout(() => {
+        this.drawTimer = -1;
         this.drawRingChart();
         this.drawTrendChart();
       }, 100);
@@ -675,7 +696,11 @@ export struct StatsContent {
     }
     this.trendWindow = window;
     this.buildTrendPoints();
-    setTimeout(() => {
+    if (this.trendDrawTimer >= 0) {
+      clearTimeout(this.trendDrawTimer);
+    }
+    this.trendDrawTimer = setTimeout(() => {
+      this.trendDrawTimer = -1;
       this.drawTrendChart();
     }, 50);
   }
@@ -1432,6 +1457,25 @@ export struct StatsContent {
 @Entry
 @Component
 struct StatsPage {
+  /** 已离开/正在退页：返回连点不二次 router.back() 弹掉下一层 */
+  private leftPage: boolean = false;
+
+  aboutToAppear(): void {
+    this.leftPage = false;
+  }
+
+  onPageShow(): void {
+    this.leftPage = false;
+  }
+
+  private goBack(): void {
+    if (this.leftPage) {
+      return;
+    }
+    this.leftPage = true;
+    router.back();
+  }
+
   build() {
     Column() {
       // 导航栏
@@ -1443,7 +1487,7 @@ struct StatsPage {
         .backgroundColor(Color.Transparent) // v16: 图标按钮去圆底
         .width(40).height(40)
         .attributeModifier(new GlassIcon())
-        .onClick(() => { router.back(); });
+        .onClick(() => { this.goBack(); });
 
         Text('统计')
           .fontSize(18)

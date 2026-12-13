@@ -20,6 +20,8 @@ struct DarkModePage {
   /** putColorMode 进行中：连点不同选项时串行化，避免乱序完成导致选中态与实际模式不一致（area5 L8） */
   @State applying: boolean = false;
   private selectSeq: number = 0;
+  /** 已离开/正在退页：返回连点不二次 router.back() 弹掉下一层 */
+  private leftPage: boolean = false;
   private options: ModeOption[] = [
     { label: '普通模式', desc: '始终使用浅色外观', mode: 'light' },
     { label: '深色模式', desc: '始终使用深色外观', mode: 'dark' },
@@ -28,11 +30,21 @@ struct DarkModePage {
   private prefs: ThemePreferences = ThemePreferences.getInstance();
 
   aboutToAppear(): void {
+    this.leftPage = false;
     this.selectedMode = this.prefs.getColorModeSync();
+  }
+
+  private goBack(): void {
+    if (this.leftPage) {
+      return;
+    }
+    this.leftPage = true;
+    router.back();
   }
 
   /** 从子页/后台返回时重读选中态（双击叠页时下层不再过期，area3 M5 本页侧） */
   onPageShow(): void {
+    this.leftPage = false;
     if (!this.applying) {
       this.selectedMode = this.prefs.getColorModeSync();
     }
@@ -90,7 +102,7 @@ struct DarkModePage {
         .backgroundColor(Color.Transparent) // v16: 图标按钮去圆底
         .width(40).height(40)
         .attributeModifier(new GlassIcon())
-        .onClick(() => { router.back(); });
+        .onClick(() => { this.goBack(); });
 
         Text('深色模式')
           .fontSize(18)

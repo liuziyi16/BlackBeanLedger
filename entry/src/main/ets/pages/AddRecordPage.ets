@@ -46,6 +46,9 @@ export struct AddRecordContent {
   @State detailSelectIndex: number = 0;
   /** 父页面每次显示时递增，用来触发明细选项重新读取（同步后选项可能已经变了） */
   @Prop @Watch('onDetailVersionChange') detailVersion: number = 0;
+  /** 独立页返回请求计数：父页点返回/系统返回时递增，这里走与「取消」同一套
+   *  dirty 检查（干净直接关、脏弹放弃确认、保存中拦截），父页不另判 dirty */
+  @Prop @Watch('onCancelRequestChange') cancelRequest: number = 0;
   @State note: string = '';
   @State selectedDate: Date = new Date();
   @State displayDate: string = '今天';
@@ -91,6 +94,8 @@ export struct AddRecordContent {
   private warnedExternal: string = '';
   /** 已离开（弹窗关闭/页面隐藏）：异步完成不再回调退页、不再落库 */
   private leftPage: boolean = false;
+  /** 放弃确认 / 日期-时间选择链已打开：连点不叠第二个对话框 */
+  private dialogOpen: boolean = false;
   /** 常用 chips 横滚控制器：切收支时回滚到开头（area4 L4） */
   private frequentScroller: Scroller = new Scroller();
   /** 同步拉到新数据时刷新选项；编辑模式下检查本条是否被外部改动（area3 M6） */
@@ -108,6 +113,7 @@ export struct AddRecordContent {
 
   aboutToAppear(): void {
     this.leftPage = false;
+    this.dialogOpen = false;
     SyncService.getInstance().addSyncListener(this.syncListener);
     // 弹窗实例若被复用，打开时全量重置，不带回上次放弃的表单（area3 M2 本页侧）
     this.userInteracted = false;
@@ -139,7 +145,13 @@ export struct AddRecordContent {
 
   aboutToDisappear(): void {
     this.leftPage = true;
+    this.dialogOpen = false;
     SyncService.getInstance().removeSyncListener(this.syncListener);
+  }
+
+  /** 父页返回请求：与点「取消」完全同路（dirty 检查 + 放弃确认） */
+  onCancelRequestChange(): void {
+    this.onCancelTap();
   }
 
   /** 统一改 saveFlowActive 并通知父页面拦截返回键 */
@@ -355,19 +367,28 @@ export struct AddRecordContent {
       promptAction.showToast({ message: '保存中，请稍候', duration: 1500 });
       return;
     }
+    if (this.dialogOpen) {
+      return;
+    }
     if (!this.isFormDirty()) {
       this.resetBeforeClose();
       this.onCancel?.();
       return;
     }
+    this.dialogOpen = true;
     this.getUIContext().showAlertDialog({
       title: '放弃此次记账？',
       message: '已填写的内容将不会保存。',
+      // 点空白/系统返回划掉时也要清标志，不能锁死取消/返回
+      cancel: () => {
+        this.dialogOpen = false;
+      },
       primaryButton: {
         value: '放弃',
         fontColor: $r('app.color.expense_red'),
         backgroundColor: $r('app.color.category_bg_expense'),
         action: () => {
+          this.dialogOpen = false;
           this.resetBeforeClose();
           this.onCancel?.();
         }
@@ -375,6 +396,7 @@ export struct AddRecordContent {
       secondaryButton: {
         value: '继续编辑',
         action: () => {
+          this.dialogOpen = false;
         }
       }
     });
@@ -393,6 +415,11 @@ export struct AddRecordContent {
    * 编辑模式顺带按 id 重读本条，处理外部改动。
    */
   onDetailVersionChange(): void {
+    // 保存流程中 / 已离开时不重读选项：重读会改 selectedDetail 等表单值，
+    // 与正在落库/确认的快照打架；保存完成或下次进入时会再刷新
+    if (this.leftPage || this.saveFlowActive || this.isSaving) {
+      return;
+    }
     // 注意：不在这里复位 saveFlowActive——dataTick 可能在预算检查/超支
     // 确认框期间变化，复位会放行第二次保存；复位靠确认框 cancel/按钮
     // 与 performSave finally，aboutToAppear 再兜底。
@@ -535,7 +562,10 @@ export struct AddRecordContent {
 
   private resetForm(): void {
     this.amountStr = '';
-    this.selectedCategory = getCategoriesByType(this.currentType)[0].name;
+    // 分类清单可能为空（服务端删光/未拉到）：不取 [0] 崩掉，
+    // 留空由 rebuildCategoryNames 兜底补默认项并选中
+    const cats: CategoryItem[] = getCategoriesByType(this.currentType);
+    this.selectedCategory = cats.length > 0 ? cats[0].name : '';
     this.selectedDetail = '';
     this.note = '';
     this.selectedDate = new Date();
@@ -588,18 +618,39 @@ export struct AddRecordContent {
    * v15：日期先暂存、时间确认后才一起提交；取消时间选择则日期也不改
    * （此前取消时间时日期已悄悄生效，area3 L6）。 */
   private showDatePicker(): void {
+    // 保存流程中不开选择器（改了日期会与预算检查/落库快照不一致）；
+    // 已有对话框（放弃确认/选择链本身）时连点不叠第二个
+    if (this.saveFlowActive || this.isSaving || this.dialogOpen || this.leftPage) {
+      return;
+    }
+    this.dialogOpen = true;
     this.getUIContext().showDatePickerDialog({
       start: new Date('2000-1-1'),
       end: new Date('2100-12-31'),
       selected: this.selectedDate,
+      onCancel: () => {
+        this.dialogOpen = false;
+      },
       onDateAccept: (value: Date) => {
+        // 链上第二段打开前复查：期间已离开/进入保存就不接着弹时间选择
+        if (this.leftPage || this.saveFlowActive || this.isSaving) {
+          this.dialogOpen = false;
+          return;
+        }
         const merged: Date = new Date(value);
         merged.setHours(this.selectedDate.getHours());
         merged.setMinutes(this.selectedDate.getMinutes());
         this.getUIContext().showTimePickerDialog({
           selected: merged,
           useMilitaryTime: true,
+          onCancel: () => {
+            this.dialogOpen = false;
+          },
           onAccept: (time: TimePickerResult) => {
+            this.dialogOpen = false;
+            if (this.leftPage || this.saveFlowActive || this.isSaving) {
+              return;
+            }
             const withTime: Date = new Date(merged);
             withTime.setHours(time.hour);
             withTime.setMinutes(time.minute);
@@ -1093,6 +1144,8 @@ struct AddRecordPage {
   @State detailVersion: number = 0;
   /** 表单保存流程进行中：返回键拦截，避免完成回调二次退页（area5 M11） */
   @State saveBusy: boolean = false;
+  /** 返回请求计数：递增触发表单组件走取消同路的 dirty 检查 */
+  @State cancelRequest: number = 0;
   /** 已离开本页：onSaved/onCancel 不再重复 router.back() */
   private leftPage: boolean = false;
 
@@ -1130,8 +1183,22 @@ struct AddRecordPage {
     if (this.leftPage) {
       return;
     }
-    this.leftPage = true;
-    router.back();
+    // 不直接退页：交给表单组件做 dirty 检查（脏弹放弃确认，
+    // 干净/确认放弃时经 onCancel -> finishAndBack 退页）
+    this.cancelRequest++;
+  }
+
+  /** 系统返回键：保存中拦截；其余同样走 dirty 检查，不绕过放弃确认 */
+  onBackPress(): boolean {
+    if (this.saveBusy) {
+      promptAction.showToast({ message: '保存中，请稍候', duration: 1500 });
+      return true;
+    }
+    if (this.leftPage) {
+      return true;
+    }
+    this.cancelRequest++;
+    return true;
   }
 
   private finishAndBack(): void {
@@ -1174,6 +1241,7 @@ struct AddRecordPage {
       AddRecordContent({
         editRecord: this.editRecord,
         detailVersion: this.detailVersion,
+        cancelRequest: this.cancelRequest,
         bottomInset: 40,
         onSaveFlowChange: (active: boolean) => { this.saveBusy = active; },
         onCancel: () => { this.finishAndBack(); },
