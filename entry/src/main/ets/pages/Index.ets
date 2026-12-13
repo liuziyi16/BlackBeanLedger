@@ -70,6 +70,7 @@ class RecordDayMonth {
   monthKey: string = '';
   monthLabel: string = '';
   days: RecordDayItem[] = [];
+  totalCount: number = 0;
 }
 
 /** LazyForEach 数据源 */
@@ -1237,6 +1238,7 @@ struct Index {
         months.push(month);
       }
       month.days.push(item);
+      month.totalCount += item.count;
     }
     return months;
   }
@@ -2950,11 +2952,14 @@ struct AddRecordDialog {
 }
 
 /**
- * 日期跳转弹窗（v18）
+ * 日期跳转弹窗（v18 重设计：年月快速导航）
  *
- * 只列有记账的日子：按月分组倒序，每行日期 + 条数 + 当天收支小计，
- * 点某天定位到该分组；底部「回到今天」恢复初始状态（清筛选/搜索/锚点，
- * 结余框回当前月，列表回顶），不弹锚点提示。
+ * 单屏两级：顶部年份步进（‹ › 只在有记账的年份间跳）+ 12 月网格
+ * （有记账的月份可点并显示条数，无记账的月份灰显不可点），
+ * 下方只列所选月份内有记账的日子（日期 + 条数 + 当天收支小计），
+ * 点某天定位到该分组。任意年月 ≤3 次点按可达，不再长列表翻找。
+ * 默认打开在锚点所在月，无锚点时当前月（当月无记账则最近的有记账月）。
+ * 底部「回到今天」恢复初始状态，不弹锚点提示。
  * 列表 key 带条数与金额签名，数据变化时强制重建（v14 教训）。
  */
 @CustomDialog
@@ -2965,6 +2970,91 @@ struct DatePickDialog {
   hideAmount: boolean = true;
   onPick?: (key: string) => void;
   onToday?: () => void;
+  @State curYear: number = 0;
+  @State curMonth: number = 0;
+
+  aboutToAppear(): void {
+    // 默认定位：锚点月 > 当前月（有记账）> 最近的有记账月
+    let target: string = '';
+    if (this.selectedDate.length >= 7) {
+      target = this.selectedDate.substring(0, 7);
+    } else {
+      const now = DateUtil.getCurrentYearMonth();
+      const nowKey: string = `${now.year}-${now.month < 10 ? '0' : ''}${now.month}`;
+      target = this.findMonth(nowKey) !== undefined ? nowKey :
+        (this.months.length > 0 ? this.months[0].monthKey : nowKey);
+    }
+    this.curYear = parseInt(target.substring(0, 4));
+    this.curMonth = parseInt(target.substring(5, 7));
+  }
+
+  private findMonth(monthKey: string): RecordDayMonth | undefined {
+    for (const m of this.months) {
+      if (m.monthKey === monthKey) {
+        return m;
+      }
+    }
+    return undefined;
+  }
+
+  private monthKeyOf(year: number, month: number): string {
+    return `${year}-${month < 10 ? '0' : ''}${month}`;
+  }
+
+  /** 有记账的年份（倒序去重） */
+  private recordYears(): number[] {
+    const years: number[] = [];
+    for (const m of this.months) {
+      const y: number = parseInt(m.monthKey.substring(0, 4));
+      if (years.indexOf(y) < 0) {
+        years.push(y);
+      }
+    }
+    return years;
+  }
+
+  /** 年份步进：跳到上/下一个有记账的年份，并选中该年最近的有记账月 */
+  private stepYear(dir: number): void {
+    const years: number[] = this.recordYears();
+    let target: number = 0;
+    for (const y of years) {
+      if (dir < 0 && y < this.curYear && (target === 0 || y > target)) {
+        target = y;
+      }
+      if (dir > 0 && y > this.curYear && (target === 0 || y < target)) {
+        target = y;
+      }
+    }
+    if (target === 0) {
+      return;
+    }
+    this.curYear = target;
+    // 选中目标年里最近（最大）的有记账月
+    let best: number = 0;
+    for (const m of this.months) {
+      if (parseInt(m.monthKey.substring(0, 4)) === target) {
+        const mm: number = parseInt(m.monthKey.substring(5, 7));
+        if (mm > best) {
+          best = mm;
+        }
+      }
+    }
+    if (best > 0) {
+      this.curMonth = best;
+    }
+  }
+
+  private canStep(dir: number): boolean {
+    for (const y of this.recordYears()) {
+      if (dir < 0 && y < this.curYear) {
+        return true;
+      }
+      if (dir > 0 && y > this.curYear) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   /** 当天小计文案：支出/收入有一项为 0 时只显示另一项；隐藏金额时只显示条数 */
   private daySummary(item: RecordDayItem): string {
@@ -2979,6 +3069,36 @@ struct DatePickDialog {
       parts.push(`收入 ¥${item.income.toFixed(2)}`);
     }
     return parts.join(' · ');
+  }
+
+  @Builder
+  monthCell(month: number) {
+    // 有记账的月份可点（显示条数），无记账的月份灰显不可点
+    Column() {
+      Text(`${month}月`)
+        .fontSize(15)
+        .fontWeight(month === this.curMonth ? FontWeight.Bold : FontWeight.Medium)
+        .fontColor(this.findMonth(this.monthKeyOf(this.curYear, month)) === undefined ?
+          $r('app.color.text_secondary') :
+          (month === this.curMonth ? $r('app.color.accent_orange') :
+            $r('app.color.text_primary')));
+      Text(this.findMonth(this.monthKeyOf(this.curYear, month)) === undefined ? '—' :
+        `${this.findMonth(this.monthKeyOf(this.curYear, month))!.totalCount} 条`)
+        .fontSize(11)
+        .fontColor($r('app.color.text_secondary'));
+    }
+    .layoutWeight(1)
+    .height(52)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(12)
+    .backgroundColor(month === this.curMonth ? $r('app.color.surface_secondary') :
+      Color.Transparent)
+    .opacity(this.findMonth(this.monthKeyOf(this.curYear, month)) === undefined ? 0.35 : 1)
+    .onClick(() => {
+      if (this.findMonth(this.monthKeyOf(this.curYear, month)) !== undefined) {
+        this.curMonth = month;
+      }
+    });
   }
 
   build() {
@@ -3005,12 +3125,6 @@ struct DatePickDialog {
       .width('100%')
       .padding({ left: 16, right: 16, top: 16, bottom: 4 });
 
-      Text('仅显示有记账的日子')
-        .fontSize(12)
-        .fontColor($r('app.color.text_secondary'))
-        .width('100%')
-        .padding({ left: 16, right: 16, bottom: 8 });
-
       if (this.months.length === 0) {
         Text('暂无记账记录')
           .fontSize(14)
@@ -3019,16 +3133,77 @@ struct DatePickDialog {
           .textAlign(TextAlign.Center)
           .padding({ top: 32, bottom: 32 });
       } else {
+        // 年份步进：‹ › 只在有记账的年份间跳
+        Row() {
+          Text('‹')
+            .fontSize(22)
+            .fontColor($r('app.color.text_primary'))
+            .width(48)
+            .height(44)
+            .textAlign(TextAlign.Center)
+            .opacity(this.canStep(-1) ? 1 : 0.25)
+            .onClick(() => {
+              this.stepYear(-1);
+            });
+          Text(`${this.curYear}年`)
+            .fontSize(17)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary'))
+            .layoutWeight(1)
+            .textAlign(TextAlign.Center);
+          Text('›')
+            .fontSize(22)
+            .fontColor($r('app.color.text_primary'))
+            .width(48)
+            .height(44)
+            .textAlign(TextAlign.Center)
+            .opacity(this.canStep(1) ? 1 : 0.25)
+            .onClick(() => {
+              this.stepYear(1);
+            });
+        }
+        .width('100%')
+        .padding({ left: 8, right: 8 })
+        .alignItems(VerticalAlign.Center);
+
+        // 12 月网格：有记账可点带条数，无记账灰显
+        Column() {
+          Row() {
+            this.monthCell(1);
+            this.monthCell(2);
+            this.monthCell(3);
+            this.monthCell(4);
+          }
+          .width('100%');
+          Row() {
+            this.monthCell(5);
+            this.monthCell(6);
+            this.monthCell(7);
+            this.monthCell(8);
+          }
+          .width('100%');
+          Row() {
+            this.monthCell(9);
+            this.monthCell(10);
+            this.monthCell(11);
+            this.monthCell(12);
+          }
+          .width('100%');
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, bottom: 4 });
+
+        Text('仅显示有记账的日子')
+          .fontSize(12)
+          .fontColor($r('app.color.text_secondary'))
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 4, bottom: 4 });
+
+        // 所选月份的有记账日（最多 31 行，短滚动）
         Scroll() {
           Column() {
-            ForEach(this.months, (month: RecordDayMonth) => {
-              Text(month.monthLabel)
-                .fontSize(13)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.text_secondary'))
-                .width('100%')
-                .padding({ left: 16, right: 16, top: 12, bottom: 4 });
-              ForEach(month.days, (item: RecordDayItem) => {
+            ForEach(this.findMonth(this.monthKeyOf(this.curYear, this.curMonth))?.days ?? [],
+              (item: RecordDayItem) => {
                 Row() {
                   Text(DateUtil.formatDateDisplay(item.datePart))
                     .fontSize(15)
@@ -3057,15 +3232,12 @@ struct DatePickDialog {
               }, (item: RecordDayItem): string =>
                 item.datePart + '#' + item.count + '#' + item.income + '#' + item.expense +
                 '#' + (item.datePart === this.selectedDate ? '1' : '0'));
-            }, (month: RecordDayMonth): string =>
-              month.monthKey + '#' + month.days.length + '#' +
-              (month.days.length > 0 ? month.days[0].datePart : ''));
           }
           .width('100%')
         }
         .scrollable(ScrollDirection.Vertical)
         .width('100%')
-        .height(360)
+        .height(240)
         .margin({ bottom: 8 });
       }
 
