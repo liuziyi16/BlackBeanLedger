@@ -53,6 +53,25 @@ class FilterSubtotal {
   expense: number = 0;
 }
 
+/**
+ * v18 日期跳转：有记账的一天（跳转框只列这些日子）。
+ * count/income/expense 为当天全部记录的条数与收支小计（不受当前筛选影响，
+ * 按分整数累加，与筛选小计同一口径）。
+ */
+class RecordDayItem {
+  datePart: string = '';
+  count: number = 0;
+  income: number = 0;
+  expense: number = 0;
+}
+
+/** v18 日期跳转：按月分组的有记账日（月份倒序、组内日期倒序） */
+class RecordDayMonth {
+  monthKey: string = '';
+  monthLabel: string = '';
+  days: RecordDayItem[] = [];
+}
+
 /** LazyForEach 数据源 */
 class RecordGroupDataSource implements IDataSource {
   private groups: RecordGroup[] = [];
@@ -268,7 +287,12 @@ struct Index {
 
   private dateDialogController: CustomDialogController = new CustomDialogController({
     builder: DatePickDialog({
-      onAccept: (d: Date) => {
+      months: [],
+      selectedDate: '',
+      hideAmount: true,
+      onPick: (_key: string) => {
+      },
+      onToday: () => {
       }
     }),
     autoCancel: true,
@@ -322,9 +346,14 @@ struct Index {
     // 与日期/多选弹窗一致，避免取消后重开残留草稿、分类选项过期。
     this.dateDialogController = new CustomDialogController({
       builder: DatePickDialog({
-        initial: this.selectedDate.length > 0 ? this.toDate(this.selectedDate) : new Date(),
-        onAccept: (d: Date) => {
-          this.jumpToDate(d);
+        months: [],
+        selectedDate: '',
+        hideAmount: true,
+        onPick: (key: string) => {
+          this.jumpToDate(this.toDate(key));
+        },
+        onToday: () => {
+          this.resetToToday();
         }
       }),
       autoCancel: true,
@@ -1140,14 +1169,23 @@ struct Index {
     return new Date();
   }
 
-  /** 打开日期选择器（自绘弹窗，只用 DatePicker 基础组件，无 API 版本风险） */
+  /**
+   * 打开日期跳转框（v18）：只列有记账的日子（按月分组倒序，带条数与收支小计），
+   * 点某天定位到该分组；底部「回到今天」恢复初始状态。
+   * 数据取全量 allRecords（已在内存，不查库）：覆盖全部有记录日期，不限当前月/筛选；
+   * 每次打开前重建控制器，保证列表与最新数据一致。
+   */
   private openDatePicker(): void {
-    // 每次打开前用当前选中日期重建控制器，避免弹窗初值停留在首次打开时的日期
     this.dateDialogController = new CustomDialogController({
       builder: DatePickDialog({
-        initial: this.selectedDate.length > 0 ? this.toDate(this.selectedDate) : new Date(),
-        onAccept: (d: Date) => {
-          this.jumpToDate(d);
+        months: this.buildRecordDays(),
+        selectedDate: this.selectedDate,
+        hideAmount: this.hideAmount,
+        onPick: (key: string) => {
+          this.jumpToDate(this.toDate(key));
+        },
+        onToday: () => {
+          this.resetToToday();
         }
       }),
       autoCancel: true,
@@ -1156,6 +1194,71 @@ struct Index {
       cornerRadius: 24
     });
     this.dateDialogController.open();
+  }
+
+  /** 全量记录 → 按月分组的有记账日列表（倒序；金额按分整数累加） */
+  private buildRecordDays(): RecordDayMonth[] {
+    const dayMap: Map<string, RecordDayItem> = new Map();
+    for (const r of this.allRecords) {
+      const key: string = DateUtil.extractDatePart(r.date);
+      let item: RecordDayItem | undefined = dayMap.get(key);
+      if (item === undefined) {
+        item = new RecordDayItem();
+        item.datePart = key;
+        dayMap.set(key, item);
+      }
+      item.count++;
+      const cents: number = Math.round(r.amount * 100);
+      if (r.type === 'income') {
+        item.income += cents;
+      } else {
+        item.expense += cents;
+      }
+    }
+    const keys: string[] = [];
+    dayMap.forEach((_item: RecordDayItem, key: string) => {
+      keys.push(key);
+    });
+    keys.sort((a: string, b: string): number => (a < b ? 1 : (a > b ? -1 : 0)));
+    const months: RecordDayMonth[] = [];
+    for (const key of keys) {
+      const item: RecordDayItem = dayMap.get(key)!;
+      item.income = item.income / 100;
+      item.expense = item.expense / 100;
+      const monthKey: string = key.substring(0, 7);
+      let month: RecordDayMonth | undefined =
+        months.length > 0 && months[months.length - 1].monthKey === monthKey ?
+          months[months.length - 1] : undefined;
+      if (month === undefined) {
+        month = new RecordDayMonth();
+        month.monthKey = monthKey;
+        month.monthLabel =
+          `${monthKey.substring(0, 4)}年${parseInt(monthKey.substring(5, 7))}月`;
+        months.push(month);
+      }
+      month.days.push(item);
+    }
+    return months;
+  }
+
+  /**
+   * 回到今天（v18）：恢复明细页初始状态，不留日期锚点、不弹提示。
+   * 初始状态 = 搜索关闭且关键词清空、全部筛选清空（含下钻标记与小计条）、
+   * 日期定位高亮清除、结余框回到当前月并恢复跨月跟随、列表回顶。
+   * 隐藏金额/折叠等个人偏好不属于筛选状态，保持不动。
+   */
+  private resetToToday(): void {
+    this.searchMode = false;
+    this.clearAllFilters();
+    const now = DateUtil.getCurrentYearMonth();
+    this.statYear = now.year;
+    this.statMonth = now.month;
+    this.monthTitle = this.statMonthTitle(now.year, now.month);
+    this.noteManualStatMonth(now.year, now.month);
+    this.loadMonthStats(now.year, now.month);
+    // clearAllFilters 已 applyFilter(true) 回顶并清除 selectedDate；
+    // 这里再兜底一次，确保没有任何锚点残留影响分组高亮
+    this.selectedDate = '';
   }
 
   /** 跳转到指定日期的分组；v9：同时把结余框联动到所选日期所在的月份 */
@@ -1183,7 +1286,7 @@ struct Index {
           this.listScroller.scrollToIndex(freshIdx, true, ScrollAlign.START);
         }
       }, 80);
-      promptAction.showToast({ message: `已定位到 ${DateUtil.formatDateDisplay(key)}`, duration: 1500 });
+      // v18：定位成功不再弹「已定位到」锚点提示，分组头高亮即反馈
     } else {
       this.selectedDate = '';
       // 区分「那天真没记录」与「有记录但被当前筛选/搜索挡住」，别误报没有记账
@@ -2847,22 +2950,35 @@ struct AddRecordDialog {
 }
 
 /**
- * 日期选择弹窗
+ * 日期跳转弹窗（v18）
  *
- * 只用 DatePicker 基础组件（API 8+ 稳定），不依赖 UIContext.showDatePickerDialog，
- * 避免不同 SDK 版本的接口差异导致编译失败。
+ * 只列有记账的日子：按月分组倒序，每行日期 + 条数 + 当天收支小计，
+ * 点某天定位到该分组；底部「回到今天」恢复初始状态（清筛选/搜索/锚点，
+ * 结余框回当前月，列表回顶），不弹锚点提示。
+ * 列表 key 带条数与金额签名，数据变化时强制重建（v14 教训）。
  */
 @CustomDialog
 struct DatePickDialog {
   controller: CustomDialogController;
-  initial?: Date;
-  onAccept?: (d: Date) => void;
-  @State picked: Date = new Date();
+  months: RecordDayMonth[] = [];
+  selectedDate: string = '';
+  hideAmount: boolean = true;
+  onPick?: (key: string) => void;
+  onToday?: () => void;
 
-  aboutToAppear(): void {
-    if (this.initial !== undefined && this.initial !== null) {
-      this.picked = this.initial;
+  /** 当天小计文案：支出/收入有一项为 0 时只显示另一项；隐藏金额时只显示条数 */
+  private daySummary(item: RecordDayItem): string {
+    if (this.hideAmount) {
+      return `${item.count} 条`;
     }
+    const parts: string[] = [`${item.count} 条`];
+    if (item.expense > 0) {
+      parts.push(`支出 ¥${item.expense.toFixed(2)}`);
+    }
+    if (item.income > 0) {
+      parts.push(`收入 ¥${item.income.toFixed(2)}`);
+    }
+    return parts.join(' · ');
   }
 
   build() {
@@ -2877,40 +2993,83 @@ struct DatePickDialog {
           .onClick(() => {
             this.controller.close();
           });
-        Text('选择日期')
+        Text('跳转日期')
           .fontSize(17)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
           .layoutWeight(1)
           .textAlign(TextAlign.Center);
-        Text('确定')
-          .fontSize(15)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.accent_orange'))
-          .layoutWeight(1)
-          .textAlign(TextAlign.End)
-          .padding({ top: 10, bottom: 10 })
-          .onClick(() => {
-            this.onAccept?.(this.picked);
-            this.controller.close();
-          });
+        Text('')
+          .layoutWeight(1);
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 16, bottom: 8 });
+      .padding({ left: 16, right: 16, top: 16, bottom: 4 });
 
-      DatePicker({
-        start: new Date(2000, 0, 1),
-        end: new Date(2100, 11, 31),
-        selected: this.picked
-      })
-        .onDateChange((value: Date) => {
-          this.picked = value;
-        })
+      Text('仅显示有记账的日子')
+        .fontSize(12)
+        .fontColor($r('app.color.text_secondary'))
         .width('100%')
-        .height(210)
-        .margin({ bottom: 8 });
+        .padding({ left: 16, right: 16, bottom: 8 });
 
-      // 回到今天：直接定位到今天的分组并关闭弹窗
+      if (this.months.length === 0) {
+        Text('暂无记账记录')
+          .fontSize(14)
+          .fontColor($r('app.color.text_secondary'))
+          .width('100%')
+          .textAlign(TextAlign.Center)
+          .padding({ top: 32, bottom: 32 });
+      } else {
+        Scroll() {
+          Column() {
+            ForEach(this.months, (month: RecordDayMonth) => {
+              Text(month.monthLabel)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.text_secondary'))
+                .width('100%')
+                .padding({ left: 16, right: 16, top: 12, bottom: 4 });
+              ForEach(month.days, (item: RecordDayItem) => {
+                Row() {
+                  Text(DateUtil.formatDateDisplay(item.datePart))
+                    .fontSize(15)
+                    .fontWeight(item.datePart === this.selectedDate ?
+                      FontWeight.Bold : FontWeight.Medium)
+                    .fontColor(item.datePart === this.selectedDate ?
+                      $r('app.color.accent_orange') : $r('app.color.text_primary'))
+                    .layoutWeight(1)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis });
+                  Text(this.daySummary(item))
+                    .fontSize(12)
+                    .fontColor($r('app.color.text_secondary'))
+                    .maxLines(1);
+                }
+                .width('100%')
+                .height(48)
+                .padding({ left: 16, right: 16 })
+                .alignItems(VerticalAlign.Center)
+                .backgroundColor(item.datePart === this.selectedDate ?
+                  $r('app.color.surface_secondary') : Color.Transparent)
+                .onClick(() => {
+                  this.onPick?.(item.datePart);
+                  this.controller.close();
+                });
+              }, (item: RecordDayItem): string =>
+                item.datePart + '#' + item.count + '#' + item.income + '#' + item.expense +
+                '#' + (item.datePart === this.selectedDate ? '1' : '0'));
+            }, (month: RecordDayMonth): string =>
+              month.monthKey + '#' + month.days.length + '#' +
+              (month.days.length > 0 ? month.days[0].datePart : ''));
+          }
+          .width('100%')
+        }
+        .scrollable(ScrollDirection.Vertical)
+        .width('100%')
+        .height(360)
+        .margin({ bottom: 8 });
+      }
+
+      // 回到今天：恢复初始状态（清筛选/搜索/日期锚点，结余框回当前月，列表回顶）
       Button('回到今天')
         .fontSize(15)
         .fontColor($r('app.color.accent_orange'))
@@ -2920,7 +3079,7 @@ struct DatePickDialog {
         .margin({ bottom: 16 })
         .attributeModifier(new GlassDialogGhost())
         .onClick(() => {
-          this.onAccept?.(new Date());
+          this.onToday?.();
           this.controller.close();
         });
     }
