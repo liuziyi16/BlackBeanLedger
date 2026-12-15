@@ -1682,8 +1682,8 @@ struct Index {
           activeTab: this.currentTabIndex,
           refreshTick: this.dataTick,
           hideAmount: this.hideAmount,
-          onDrillDown: (period: string, category: string, type: string): void => {
-            this.handleDrillDown(period, category, type);
+          onDrillDown: (period: string, category: string, type: string, detail: string): void => {
+            this.handleDrillDown(period, category, type, detail);
           }
         })
       }
@@ -2733,6 +2733,11 @@ struct Index {
       parts.push(`${this.filterDatePrefix.substring(0, 4)}年${parseInt(this.filterDatePrefix.substring(5, 7))}月${parseInt(this.filterDatePrefix.substring(8, 10))}日`);
     }
     parts.push(categoryLabel(this.filterCategory));
+    // v19：明细下钻时提示条带明细名（filterDetails 恰为该分类下一项时）
+    if (this.filterDetails.length === 1 &&
+      this.filterDetails[0].startsWith(this.filterCategory + DETAIL_SEP)) {
+      parts.push(this.filterDetails[0].substring(this.filterCategory.length + 1));
+    }
     if (this.filterType === 'expense') {
       parts.push('仅支出');
     } else if (this.filterType === 'income') {
@@ -2747,7 +2752,7 @@ struct Index {
   }
 
   /** 统计页下钻：带周期 + 分类 + 收支类型切到明细页，并落进对应筛选框 */
-  private handleDrillDown(period: string, category: string, type: string): void {
+  private handleDrillDown(period: string, category: string, type: string, detail: string): void {
     // 取消尚未生效的搜索防抖，避免它在下钻后又触发一次旧搜索过滤
     if (this.searchTimer >= 0) {
       clearTimeout(this.searchTimer);
@@ -2767,7 +2772,10 @@ struct Index {
     // 而不是只存在于独立的 filterCategory 隐藏条件里。旧写法把项目框清成
     // 「全部项目」，用户看不到条件带进来；之后再改项目框还会与隐藏条件叠加。
     this.filterProjects = category.length > 0 ? [category] : [];
-    this.filterDetails = [];
+    // v19：明细排行下钻落进明细筛选框（「项目·明细」复合串，与多选框同口径）；
+    // 未填明细（detail=''）无法用筛选框表达，退到分类全部记录。
+    this.filterDetails = category.length > 0 && detail.length > 0 ?
+      [category + DETAIL_SEP + detail] : [];
     this.rebuildProjectOptions();
     this.rebuildDetailOptions();
     this.updateFilterSummaries();
@@ -2787,6 +2795,8 @@ struct Index {
     this.clearDrillDownMarker();
     if (category.length > 0) {
       this.filterProjects = this.filterProjects.filter((p: string): boolean => p !== category);
+      this.filterDetails = this.filterDetails.filter(
+        (d: string): boolean => !d.startsWith(category + DETAIL_SEP));
     }
     this.rebuildDetailOptions();
     this.updateFilterSummaries();

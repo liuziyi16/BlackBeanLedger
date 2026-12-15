@@ -24,6 +24,18 @@ class CategoryStat {
   amount: number = 0;
   percent: number = 0;
   color: string = '';
+  /** v19：该分类下的明细排行（按金额降序，含「未填明细」桶） */
+  details: DetailStat[] = [];
+}
+
+/** v19：分类内明细统计（records.detail 字段聚合；空明细归「未填明细」） */
+class DetailStat {
+  /** 明细原名；空串表示未填明细 */
+  name: string = '';
+  amount: number = 0;
+  /** 占所属分类金额的百分比 */
+  percent: number = 0;
+  count: number = 0;
 }
 
 /** 单月趋势点（v6） */
@@ -117,6 +129,12 @@ export struct StatsContent {
   /** 统计页 Scroll 控制器：切维度回顶（area4 L2） */
   private statsScroller: Scroller = new Scroller();
   @State categoryStats: CategoryStat[] = [];
+  /** v19：排行/环图当前收支类型（支出/收入切换，默认支出保持旧行为） */
+  @State rankType: string = 'expense';
+  /** v19：当前展开明细排行的分类名（单开；''=全部收起） */
+  @State expandedCategory: string = '';
+  /** v19：当前周期全部记录（切收支类型时内存重算排行，不查库） */
+  private periodRecords: Record[] = [];
   /** 当前 categoryStats 实际对应的统计周期（与排行同批写入，避免切周期加载中下钻错配新周期） */
   private categoryStatsPeriod: string = '';
   /** loadStats 序号：只接受最后一次加载结果，旧请求晚返回时不覆盖新周期排行 */
@@ -155,7 +173,7 @@ export struct StatsContent {
     { key: 'day', label: '按日' }
   ];
   /** 点击分类排行项下钻到明细：period=排行实际周期，category=分类全名，type=收支类型 */
-  onDrillDown: (period: string, category: string, type: string) => void = () => {};
+  onDrillDown: (period: string, category: string, type: string, detail: string) => void = () => {};
 
   aboutToAppear(): void {
     this.initPeriods();
@@ -537,21 +555,22 @@ export struct StatsContent {
       // v15 area5 L1：整数分累加，与明细小计/结余框同口径，不再浮点直加差 0.01
       let incomeCents: number = 0;
       let expenseCents: number = 0;
-      const expenseRecords: Record[] = [];
       for (const r of inPeriod) {
         const cents: number = Math.round(r.amount * 100);
         if (r.type === 'income') {
           incomeCents += cents;
         } else {
           expenseCents += cents;
-          expenseRecords.push(r);
         }
       }
+      this.periodRecords = inPeriod;
       this.totalExpense = expenseCents / 100;
       this.totalIncome = incomeCents / 100;
       this.animateNumbers();
       this.categoryStatsPeriod = prefix;
-      this.categoryStats = this.buildCategoryStats(expenseRecords);
+      this.expandedCategory = '';
+      this.categoryStats = this.buildCategoryStats(
+        inPeriod.filter((r: Record): boolean => r.type === this.rankType), this.rankType);
       // v6：一次遍历聚合出各月收支，趋势与对比共用，不再额外查库
       this.buildMonthTotals();
       this.buildTrendPoints();
@@ -579,9 +598,12 @@ export struct StatsContent {
   /**
    * 构建分类统计数据
    */
-  private buildCategoryStats(records: Record[]): CategoryStat[] {
+  private buildCategoryStats(records: Record[], type: string): CategoryStat[] {
     // v15 area5 L1：按整数分聚合，amount/percent 由分值换算
     const categoryMap: Map<string, number> = new Map();
+    // v19：分类 → 明细名 → [分, 笔数]（用两个 Map 避免元组类型）
+    const detailCents: Map<string, Map<string, number>> = new Map();
+    const detailCounts: Map<string, Map<string, number>> = new Map();
     let totalCents: number = 0;
 
     for (const record of records) {
@@ -589,19 +611,48 @@ export struct StatsContent {
       const current: number = categoryMap.get(record.category) || 0;
       categoryMap.set(record.category, current + cents);
       totalCents += cents;
+      const detailName: string = record.detail !== undefined && record.detail !== null
+        ? record.detail.trim() : '';
+      let centsMap: Map<string, number> | undefined = detailCents.get(record.category);
+      let countMap: Map<string, number> | undefined = detailCounts.get(record.category);
+      if (centsMap === undefined || countMap === undefined) {
+        centsMap = new Map();
+        countMap = new Map();
+        detailCents.set(record.category, centsMap);
+        detailCounts.set(record.category, countMap);
+      }
+      centsMap.set(detailName, (centsMap.get(detailName) || 0) + cents);
+      countMap.set(detailName, (countMap.get(detailName) || 0) + 1);
     }
 
     const stats: CategoryStat[] = [];
-    const expenseCategories: CategoryItem[] = getCategoriesByType('expense');
+    const typeCategories: CategoryItem[] = getCategoriesByType(type);
 
     categoryMap.forEach((cents: number, category: string) => {
-      const catItem: CategoryItem | undefined = expenseCategories.find(c => c.name === category);
+      const catItem: CategoryItem | undefined = typeCategories.find(c => c.name === category);
       const stat: CategoryStat = new CategoryStat();
       stat.name = category;
-      stat.type = 'expense';
+      stat.type = type;
       stat.icon = catItem ? catItem.icon : '📋';
       stat.amount = cents / 100;
       stat.percent = totalCents > 0 ? (cents / totalCents) * 100 : 0;
+      // v19：明细排行（占分类百分比，金额降序，同额按笔数）
+      const centsMap: Map<string, number> | undefined = detailCents.get(category);
+      const countMap: Map<string, number> | undefined = detailCounts.get(category);
+      const details: DetailStat[] = [];
+      if (centsMap !== undefined && countMap !== undefined) {
+        centsMap.forEach((dCents: number, dName: string) => {
+          const d: DetailStat = new DetailStat();
+          d.name = dName;
+          d.amount = dCents / 100;
+          d.percent = cents > 0 ? (dCents / cents) * 100 : 0;
+          d.count = countMap.get(dName) || 0;
+          details.push(d);
+        });
+      }
+      details.sort((a: DetailStat, b: DetailStat) =>
+        b.amount !== a.amount ? b.amount - a.amount : b.count - a.count);
+      stat.details = details;
       stats.push(stat);
     });
 
@@ -611,6 +662,27 @@ export struct StatsContent {
       s.color = RING_COLORS[i % RING_COLORS.length];
     });
     return stats;
+  }
+
+  /** v19：切换排行收支类型（内存重算 + 重画环图，不查库；展开态清掉避免跨类型残留） */
+  private switchRankType(type: string): void {
+    if (type !== 'expense' && type !== 'income') {
+      return;
+    }
+    if (this.rankType === type) {
+      return;
+    }
+    this.rankType = type;
+    this.expandedCategory = '';
+    this.categoryStats = this.buildCategoryStats(
+      this.periodRecords.filter((r: Record): boolean => r.type === type), type);
+    if (this.drawTimer >= 0) {
+      clearTimeout(this.drawTimer);
+    }
+    this.drawTimer = setTimeout(() => {
+      this.drawTimer = -1;
+      this.drawRingChart();
+    }, 50);
   }
 
   /** v6：把“YYYY-MM”平移 delta 个月（处理 1 月↔去年 12 月的跨年边界） */
@@ -1269,7 +1341,7 @@ export struct StatsContent {
   @Builder
   buildRingArea() {
     Column() {
-      Text(this.periodTitle + ' 支出分布')
+      Text(this.periodTitle + (this.rankType === 'income' ? ' 收入分布' : ' 支出分布'))
         .fontSize(16)
         .fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.text_primary'))
@@ -1280,7 +1352,7 @@ export struct StatsContent {
           Text('📊')
             .fontSize(48)
             .margin({ bottom: 8 });
-          Text(this.isLoading ? '加载中…' : '该周期暂无支出记录')
+          Text(this.isLoading ? '加载中…' : (this.rankType === 'income' ? '该周期暂无收入记录' : '该周期暂无支出记录'))
             .fontSize(14)
             .fontColor($r('app.color.text_secondary'));
         }
@@ -1299,10 +1371,10 @@ export struct StatsContent {
             .onReady(() => { this.drawRingChart(); });
 
           Column() {
-            Text('总支出')
+            Text(this.rankType === 'income' ? '总收入' : '总支出')
               .fontSize(12)
               .fontColor($r('app.color.text_secondary'));
-            Text(this.maskedAmount(this.totalExpense))
+            Text(this.maskedAmount(this.rankType === 'income' ? this.totalIncome : this.totalExpense))
               .fontSize(20)
               .fontWeight(FontWeight.Bold)
               .fontColor($r('app.color.text_primary'))
@@ -1325,30 +1397,69 @@ export struct StatsContent {
   }
 
   /**
-   * 分类排行榜（带进度条）
+   * v19 分类排行榜：支出/收入切换 + 分类行展开明细排行 + 双下钻。
+   * 手势区分：点分类行主体 = 下钻该分类全部记录；点右侧 ⌄ = 展开/收起
+   * 该分类的明细排行；点明细行 = 下钻到「项目·明细」筛选。
    */
   @Builder
   buildCategoryRanking() {
     Column() {
-      Text('分类排行')
-        .fontSize(16)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.text_primary'))
-        .margin({ top: 4, bottom: 8 })
-        .padding({ left: 2 });
+      Row() {
+        Text(this.rankType === 'income' ? '收入分类排行' : '支出分类排行')
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary'))
+          .padding({ left: 2 });
+
+        Blank();
+
+        // 支出 / 收入分段切换
+        Row() {
+          Text('支出')
+            .fontSize(13)
+            .fontWeight(this.rankType === 'expense' ? FontWeight.Bold : FontWeight.Normal)
+            .fontColor(this.rankType === 'expense' ? Color.White : $r('app.color.text_secondary'))
+            .backgroundColor(this.rankType === 'expense' ?
+              $r('app.color.accent_orange') : Color.Transparent)
+            .borderRadius(16)
+            .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+            .onClick(() => { this.switchRankType('expense'); });
+          Text('收入')
+            .fontSize(13)
+            .fontWeight(this.rankType === 'income' ? FontWeight.Bold : FontWeight.Normal)
+            .fontColor(this.rankType === 'income' ? Color.White : $r('app.color.text_secondary'))
+            .backgroundColor(this.rankType === 'income' ?
+              $r('app.color.income_green') : Color.Transparent)
+            .borderRadius(16)
+            .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+            .onClick(() => { this.switchRankType('income'); });
+        }
+        .backgroundColor($r('app.color.surface_secondary'))
+        .borderRadius(18)
+        .padding(3);
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      .margin({ top: 4, bottom: 8 });
+
+      Text('点分类看全部记录 · 点 ▾ 展开明细排行 · 点明细行下钻')
+        .fontSize(11)
+        .fontColor($r('app.color.text_secondary'))
+        .padding({ left: 2 })
+        .margin({ bottom: 8 });
 
       Column() {
-        // v15 area1 K1 / area5 H1：key 带内容签名（仿 v14 分组 key），
-        // 切周期后同名行金额/占比/颜色/名次变化必重建，不残留上期值；
-        // hideAmount 入 key 保证遮罩切换时行内金额同步重建。
+        // key 带内容签名 + 展开态 + 明细签名：切周期/类型/展开时必重建，不残留旧行
         ForEach(this.categoryStats, (stat: CategoryStat, index: number) => {
           this.buildRankItem(stat, index);
         }, (stat: CategoryStat, index: number) =>
           `${stat.name}|${stat.type}|${stat.icon}|${stat.amount.toFixed(2)}|` +
-          `${stat.percent.toFixed(1)}|${stat.color}|${index}|${this.hideAmount ? 'h' : 's'}`);
+          `${stat.percent.toFixed(1)}|${stat.color}|${index}|${this.hideAmount ? 'h' : 's'}|` +
+          `${this.expandedCategory === stat.name ? 'open' : 'closed'}|${stat.details.length}`);
 
         if (this.categoryStats.length === 0) {
-          Text(this.isLoading ? '加载中…' : '暂无数据')
+          Text(this.isLoading ? '加载中…' :
+            (this.rankType === 'income' ? '该周期暂无收入' : '暂无数据'))
             .fontSize(14)
             .fontColor($r('app.color.text_secondary'))
             .width('100%')
@@ -1365,73 +1476,162 @@ export struct StatsContent {
     .padding({ left: 16, right: 16 });
   }
 
-  /**
-   * 排行单项
-   */
+  /** v19 排行单项：主体下钻分类，右侧 ⌄ 展开明细排行，展开区明细行下钻明细 */
   @Builder
   buildRankItem(stat: CategoryStat, index: number) {
-    Row() {
-      Text(`${index + 1}`)
-        .fontSize(14)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(index < 3 ? $r('app.color.accent_orange') : $r('app.color.text_secondary'))
-        .width(24);
+    Column() {
+      Row() {
+        Row() {
+          Text(`${index + 1}`)
+            .fontSize(14)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(index < 3 ? $r('app.color.accent_orange') : $r('app.color.text_secondary'))
+            .width(24);
 
-      Text(stat.icon)
-        .fontSize(20)
-        .margin({ left: 8, right: 10 });
+          Text(stat.icon)
+            .fontSize(20)
+            .margin({ left: 8, right: 10 });
+
+          Column() {
+            Row() {
+              Text(categoryLabel(stat.name))
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.text_primary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis });
+
+              Blank();
+
+              Text(this.hideAmount ? '¥ ****' : '¥' + stat.amount.toFixed(2))
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.text_primary'));
+            }
+            .width('100%')
+            .margin({ bottom: 4 });
+
+            Row() {
+              Row()
+                .width(`${Math.min(stat.percent, 100)}%`)
+                .height(8)
+                .borderRadius(4)
+                .backgroundColor(stat.color);
+            }
+            .width('100%')
+            .height(8)
+            .borderRadius(4)
+            .backgroundColor($r('app.color.progress_track'));
+
+            Text(stat.percent.toFixed(1) + '% · ' + stat.details.length + ' 个明细')
+              .fontSize(11)
+              .fontColor($r('app.color.text_secondary'))
+              .width('100%')
+              .textAlign(TextAlign.Start)
+              .margin({ top: 2 });
+          }
+          .layoutWeight(1);
+        }
+        .layoutWeight(1)
+        .onClick(() => {
+          const period: string = this.categoryStatsPeriod.length > 0 ?
+            this.categoryStatsPeriod : this.selectedKey;
+          this.onDrillDown(period, stat.name, stat.type, '');
+        });
+
+        // 展开/收起明细排行（与下钻手势分离，40vp 触控区）
+        Text(this.expandedCategory === stat.name ? '▴' : '▾')
+          .fontSize(20)
+          .fontColor(this.expandedCategory === stat.name ?
+            $r('app.color.accent_orange') : $r('app.color.text_secondary'))
+          .width(40)
+          .height(48)
+          .textAlign(TextAlign.Center)
+          .margin({ left: 2 })
+          .onClick(() => {
+            this.expandedCategory = this.expandedCategory === stat.name ? '' : stat.name;
+          });
+      }
+      .width('100%')
+      .padding({ left: 16, right: 8, top: 14, bottom: 14 })
+      .alignItems(VerticalAlign.Center);
+
+      if (this.expandedCategory === stat.name) {
+        Column() {
+          ForEach(stat.details, (d: DetailStat, dIndex: number) => {
+            this.buildDetailRankItem(stat, d, dIndex);
+          }, (d: DetailStat, dIndex: number) =>
+            `${stat.name}|${d.name}|${d.amount.toFixed(2)}|${d.percent.toFixed(1)}|` +
+            `${d.count}|${dIndex}|${this.hideAmount ? 'h' : 's'}`);
+        }
+        .width('100%')
+        .backgroundColor($r('app.color.surface_secondary'))
+        .padding({ left: 52, right: 16, top: 6, bottom: 10 });
+      }
+    }
+    .width('100%');
+  }
+
+  /** v19 明细排行行：点行下钻到「项目·明细」；未填明细桶下钻到分类全部 */
+  @Builder
+  buildDetailRankItem(stat: CategoryStat, d: DetailStat, dIndex: number) {
+    Row() {
+      Text(`${dIndex + 1}`)
+        .fontSize(12)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(dIndex < 3 ? $r('app.color.accent_orange') : $r('app.color.text_secondary'))
+        .width(20);
 
       Column() {
         Row() {
-          // v16: 左侧已有独立图标，名称用去 emoji 短名，避免图标出现两次
-          Text(categoryLabel(stat.name))
-            .fontSize(15)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_primary'));
-
-          Blank();
-
-          Text(this.hideAmount ? '¥ ****' : '¥' + stat.amount.toFixed(2))
+          Text(d.name.length > 0 ? d.name : '未填明细')
             .fontSize(14)
+            .fontColor(d.name.length > 0 ?
+              $r('app.color.text_primary') : $r('app.color.text_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1);
+
+          Text(this.hideAmount ? '¥ ****' : '¥' + d.amount.toFixed(2))
+            .fontSize(13)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.text_primary'));
         }
         .width('100%')
-        .margin({ bottom: 4 });
+        .margin({ bottom: 3 });
 
         Row() {
           Row()
-            .width(`${Math.min(stat.percent, 100)}%`)
-            .height(8)
-            .borderRadius(4)
-            .backgroundColor(stat.color);
+            .width(`${Math.min(d.percent, 100)}%`)
+            .height(6)
+            .borderRadius(3)
+            .backgroundColor(stat.color)
+            .opacity(0.75);
         }
         .width('100%')
-        .height(8)
-        .borderRadius(4)
+        .height(6)
+        .borderRadius(3)
         .backgroundColor($r('app.color.progress_track'));
 
-        Text(stat.percent.toFixed(1) + '%')
+        Text(d.percent.toFixed(1) + '% · ' + d.count + ' 笔')
           .fontSize(11)
           .fontColor($r('app.color.text_secondary'))
-          .width('100%')
-          .textAlign(TextAlign.Start)
           .margin({ top: 2 });
       }
       .layoutWeight(1);
 
       Text('›')
-        .fontSize(22)
+        .fontSize(20)
         .fontColor($r('app.color.text_secondary'))
         .margin({ left: 6 });
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 16, bottom: 16 })
+    .padding({ top: 8, bottom: 8 })
+    .alignItems(VerticalAlign.Center)
     .onClick(() => {
-      // 下钻：周期必须与当前展示的排行同批（categoryStatsPeriod），
-      // 不能用可能已切换、但新排行尚未加载完的 selectedKey。
-      const period: string = this.categoryStatsPeriod.length > 0 ? this.categoryStatsPeriod : this.selectedKey;
-      this.onDrillDown(period, stat.name, stat.type);
+      const period: string = this.categoryStatsPeriod.length > 0 ?
+        this.categoryStatsPeriod : this.selectedKey;
+      this.onDrillDown(period, stat.name, stat.type, d.name);
     });
   }
 
