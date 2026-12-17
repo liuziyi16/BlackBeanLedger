@@ -1074,6 +1074,9 @@ export struct StatsContent {
             .margin({ bottom: 4 });
           Text(this.maskedAmount(this.displayExpense))
             .fontSize(24)
+            .minFontSize(14)
+            .maxFontSize(24)
+            .maxLines(1)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.expense_red'));
         }
@@ -1089,6 +1092,9 @@ export struct StatsContent {
             .margin({ bottom: 4 });
           Text(this.maskedAmount(this.displayIncome))
             .fontSize(24)
+            .minFontSize(14)
+            .maxFontSize(24)
+            .maxLines(1)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.income_green'));
         }
@@ -1104,6 +1110,9 @@ export struct StatsContent {
             .margin({ bottom: 4 });
           Text(this.maskedAmount(this.displayIncome - this.displayExpense))
             .fontSize(24)
+            .minFontSize(14)
+            .maxFontSize(24)
+            .maxLines(1)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_on_dark'));
         }
@@ -1118,7 +1127,7 @@ export struct StatsContent {
     .padding({ left: 16, right: 16, top: 8, bottom: 4 })
     .borderRadius(RADIUS_CARD_LARGE)
     .clip(true)
-    .shadow({ radius: 16, color: '#3317171C', offsetY: 6 });
+    .shadow({ radius: 16, color: $r('app.color.shadow_color'), offsetY: 6 });
   }
 
   /**

@@ -2037,7 +2037,7 @@ struct Index {
       Row() {
         // 上个月（原来在结余框内部左上角）
         Button() {
-          Text('‹').fontSize(20).fontColor($r('app.color.text_primary'))
+          this.monthChevronIcon(true)
         }
         .type(ButtonType.Circle)
         .width(40).height(40)
@@ -2073,7 +2073,7 @@ struct Index {
 
         // 下个月（原来在结余框内部）：紧贴月份文字，与 ‹ 的间距同为 2vp
         Button() {
-          Text('›').fontSize(20).fontColor($r('app.color.text_primary'))
+          this.monthChevronIcon(false)
         }
         .type(ButtonType.Circle)
         .width(40).height(40)
@@ -2094,8 +2094,7 @@ struct Index {
 
       // 隐藏金额（原来在结余框内部右上角）
       Button() {
-        Text(this.hideAmount ? '◉' : '◌').fontSize(16)
-          .fontColor(this.hideAmount ? $r('app.color.accent_orange') : $r('app.color.text_primary'))
+        this.eyeIconView()
       }
       .type(ButtonType.Circle)
       .width(40).height(40)
@@ -2138,6 +2137,67 @@ struct Index {
     .width('100%')
     .height(40)
     .padding({ left: 12, right: 12 })
+  }
+
+  /**
+   * 月份左右切换箭头（矢量 chevron，与折叠/导航图标的线条风格统一）。
+   * left=true 画 ‹，false 画 ›；两条旋转短线在端点交会。
+   */
+  @Builder
+  monthChevronIcon(left: boolean) {
+    Stack({ alignContent: Alignment.Center }) {
+      Row().width(9).height(1.8).backgroundColor($r('app.color.text_primary'))
+        .borderRadius(1)
+        .rotate({ angle: left ? -45 : 45 })
+        .offset({ y: -2.4 });
+      Row().width(9).height(1.8).backgroundColor($r('app.color.text_primary'))
+        .borderRadius(1)
+        .rotate({ angle: left ? 45 : -45 })
+        .offset({ y: 2.4 });
+    }
+    .width(18)
+    .height(18)
+  }
+
+  /**
+   * 隐藏金额眼睛图标：眼眶椭圆 + 瞳孔；隐藏态加一条斜线（eye-off）。
+   * 直接读取 @State hideAmount，切换后即时刷新；替代原先字体符号
+   * '◉/◌'（小圆点在真机上像加载圈，与旁边矢量图标不搭）。
+   */
+  @Builder
+  eyeIconView() {
+    Stack({ alignContent: Alignment.Center }) {
+      Row()
+        .width(17)
+        .height(11)
+        .borderRadius(6)
+        .border({
+          width: 1.5,
+          color: this.hideAmount ? $r('app.color.accent_orange') : $r('app.color.text_primary')
+        });
+      if (this.hideAmount) {
+        Row()
+          .width(4)
+          .height(4)
+          .borderRadius(2)
+          .backgroundColor($r('app.color.accent_orange'));
+        // 斜线压在眼眶与瞳孔之上，表示金额已遮蔽
+        Row()
+          .width(21)
+          .height(1.6)
+          .borderRadius(1)
+          .backgroundColor($r('app.color.accent_orange'))
+          .rotate({ angle: 45 });
+      } else {
+        Row()
+          .width(4.5)
+          .height(4.5)
+          .borderRadius(2.25)
+          .backgroundColor($r('app.color.text_primary'));
+      }
+    }
+    .width(22)
+    .height(22)
   }
 
   /**
@@ -2875,6 +2935,9 @@ struct Index {
           .margin({ bottom: 2 });
         Text(this.hideAmount ? '¥ ****' : '¥' + this.formatAmount(this.animBalance))
           .fontSize(34)
+          .minFontSize(22)
+          .maxFontSize(34)
+          .maxLines(1)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_on_dark'))
           .fontFamily('HarmonyOS Sans')
@@ -2890,7 +2953,8 @@ struct Index {
             }
             .margin({ bottom: 3 });
             Text(this.hideAmount ? '****' : this.formatAmount(this.animIncome))
-              .fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.income_green'));
+              .fontSize(16).minFontSize(11).maxFontSize(16).maxLines(1)
+              .fontWeight(FontWeight.Bold).fontColor($r('app.color.income_green'));
           }
           .layoutWeight(1)
           .alignItems(HorizontalAlign.Start)
@@ -2906,7 +2970,8 @@ struct Index {
             }
             .margin({ bottom: 3 });
             Text(this.hideAmount ? '****' : this.formatAmount(this.animExpense))
-              .fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.expense_red'));
+              .fontSize(16).minFontSize(11).maxFontSize(16).maxLines(1)
+              .fontWeight(FontWeight.Bold).fontColor($r('app.color.expense_red'));
           }
           .layoutWeight(1)
           .alignItems(HorizontalAlign.Start)
@@ -2953,7 +3018,7 @@ struct Index {
     .padding({ left: 16, right: 16, bottom: 6 })
     .borderRadius(RADIUS_CARD_LARGE)
     .clip(true)
-    .shadow({ radius: 16, color: '#3317171C', offsetY: 6 })
+    .shadow({ radius: 16, color: $r('app.color.shadow_color'), offsetY: 6 })
   }
 
   /** 分组头部（v4：只是安静的日期小标题，不是卡片；被日期选择器定位到的那天高亮） */
