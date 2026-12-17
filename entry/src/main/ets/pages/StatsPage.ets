@@ -970,22 +970,27 @@ export struct StatsContent {
   @Builder
   buildPeriodSelector() {
     Column() {
+      // 维度分段控件：整体槽 + 选中滑块，三段等宽
       Row() {
         ForEach(this.dimOptions, (item: DimOption) => {
-            Text(item.label)
-              .fontSize(14)
-              .fontWeight(this.dimension === item.key ? FontWeight.Bold : FontWeight.Normal)
-              .fontColor(this.dimension === item.key ? Color.White : $r('app.color.text_secondary'))
-              .backgroundColor(this.dimension === item.key ?
-                $r('app.color.accent_orange') : $r('app.color.surface_secondary'))
-              .borderRadius(20)
-              .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-              .margin({ right: 8 })
-              .onClick(() => { this.switchDimension(item.key); });
-          });
+          Text(item.label)
+            .fontSize(13)
+            .fontWeight(this.dimension === item.key ? FontWeight.Bold : FontWeight.Normal)
+            .fontColor(this.dimension === item.key ? Color.White : $r('app.color.text_secondary'))
+            .backgroundColor(this.dimension === item.key ?
+              $r('app.color.accent_orange') : Color.Transparent)
+            .textAlign(TextAlign.Center)
+            .borderRadius(15)
+            .padding({ top: 8, bottom: 8 })
+            .layoutWeight(1)
+            .onClick(() => { this.switchDimension(item.key); });
+        });
       }
       .width('100%')
-      .margin({ top: 12, bottom: 10 });
+      .padding(3)
+      .backgroundColor($r('app.color.surface_secondary'))
+      .borderRadius(18)
+      .margin({ top: 10, bottom: 10 });
 
       // 年 / 月 / 日 三个下拉框放同一行
       // Select 按钮文字由 value() 决定，用 $$ 双向绑定，外部改状态即可反显
@@ -997,8 +1002,9 @@ export struct StatsContent {
             .font({ size: 14 })
             .fontColor($r('app.color.text_primary'))
             .backgroundColor($r('app.color.card_background'))
+            .borderRadius(12)
             .layoutWeight(1)
-            .height(40)
+            .height(38)
             .onSelect((index: number) => { this.onYearSelected(index); });
         }
 
@@ -1009,9 +1015,10 @@ export struct StatsContent {
             .font({ size: 14 })
             .fontColor($r('app.color.text_primary'))
             .backgroundColor($r('app.color.card_background'))
+            .borderRadius(12)
             .layoutWeight(1)
-            .height(40)
-            .margin({ left: 6 })
+            .height(38)
+            .margin({ left: 8 })
             .onSelect((index: number) => { this.onMonthSelected(index); });
         }
 
@@ -1022,17 +1029,17 @@ export struct StatsContent {
             .font({ size: 14 })
             .fontColor($r('app.color.text_primary'))
             .backgroundColor($r('app.color.card_background'))
+            .borderRadius(12)
             .layoutWeight(1)
-            .height(40)
-            .margin({ left: 6 })
+            .height(38)
+            .margin({ left: 8 })
             .onSelect((index: number) => { this.onDaySelected(index); });
         }
       }
-      .width('100%')
-      .margin({ top: 2 });
+      .width('100%');
     }
     .width('100%')
-    .padding({ left: 16, right: 16 })
+    .padding({ left: 16, right: 16 });
   }
 
   /**
@@ -1360,7 +1367,8 @@ export struct StatsContent {
         .height(220)
         .justifyContent(FlexAlign.Center)
         .backgroundColor($r('app.color.card_background'))
-        .borderRadius(20)
+        .borderRadius(RADIUS_CARD)
+        .border({ width: 1, color: $r('app.color.border_soft') })
         .shadow({ radius: 12, color: $r('app.color.shadow_color'), offsetY: 4 });
       } else {
         Stack() {
@@ -1388,7 +1396,8 @@ export struct StatsContent {
         .width('100%')
         .height(320)
         .backgroundColor($r('app.color.card_background'))
-        .borderRadius(20)
+        .borderRadius(RADIUS_CARD)
+        .border({ width: 1, color: $r('app.color.border_soft') })
         .shadow({ radius: 12, color: $r('app.color.shadow_color'), offsetY: 4 });
       }
     }
@@ -1404,93 +1413,106 @@ export struct StatsContent {
   @Builder
   buildCategoryRanking() {
     Column() {
-      Row() {
-        Text(this.rankType === 'income' ? '收入分类排行' : '支出分类排行')
-          .fontSize(16)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary'))
-          .padding({ left: 2 });
-
-        Blank();
-
-        // 支出 / 收入分段切换
-        Row() {
-          Text('支出')
-            .fontSize(13)
-            .fontWeight(this.rankType === 'expense' ? FontWeight.Bold : FontWeight.Normal)
-            .fontColor(this.rankType === 'expense' ? Color.White : $r('app.color.text_secondary'))
-            .backgroundColor(this.rankType === 'expense' ?
-              $r('app.color.accent_orange') : Color.Transparent)
-            .borderRadius(16)
-            .padding({ left: 14, right: 14, top: 6, bottom: 6 })
-            .onClick(() => { this.switchRankType('expense'); });
-          Text('收入')
-            .fontSize(13)
-            .fontWeight(this.rankType === 'income' ? FontWeight.Bold : FontWeight.Normal)
-            .fontColor(this.rankType === 'income' ? Color.White : $r('app.color.text_secondary'))
-            .backgroundColor(this.rankType === 'income' ?
-              $r('app.color.income_green') : Color.Transparent)
-            .borderRadius(16)
-            .padding({ left: 14, right: 14, top: 6, bottom: 6 })
-            .onClick(() => { this.switchRankType('income'); });
-        }
-        .backgroundColor($r('app.color.surface_secondary'))
-        .borderRadius(18)
-        .padding(3);
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-      .margin({ top: 4, bottom: 8 });
-
-      Text('点分类看全部记录 · 点 ▾ 展开明细排行 · 点明细行下钻')
-        .fontSize(11)
-        .fontColor($r('app.color.text_secondary'))
-        .padding({ left: 2 })
-        .margin({ bottom: 8 });
-
       Column() {
-        // key 带内容签名 + 展开态 + 明细签名：切周期/类型/展开时必重建，不残留旧行
-        ForEach(this.categoryStats, (stat: CategoryStat, index: number) => {
-          this.buildRankItem(stat, index);
-        }, (stat: CategoryStat, index: number) =>
-          `${stat.name}|${stat.type}|${stat.icon}|${stat.amount.toFixed(2)}|` +
-          `${stat.percent.toFixed(1)}|${stat.color}|${index}|${this.hideAmount ? 'h' : 's'}|` +
-          `${this.expandedCategory === stat.name ? 'open' : 'closed'}|${stat.details.length}`);
+        // 标题 + 支出/收入分段切换
+        Row() {
+          Text(this.rankType === 'income' ? '收入分类排行' : '支出分类排行')
+            .fontSize(16)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary'));
 
-        if (this.categoryStats.length === 0) {
-          Text(this.isLoading ? '加载中…' :
-            (this.rankType === 'income' ? '该周期暂无收入' : '暂无数据'))
-            .fontSize(14)
-            .fontColor($r('app.color.text_secondary'))
-            .width('100%')
-            .padding({ top: 30, bottom: 30 })
-            .textAlign(TextAlign.Center);
+          Blank();
+
+          Row() {
+            Text('支出')
+              .fontSize(13)
+              .fontWeight(this.rankType === 'expense' ? FontWeight.Bold : FontWeight.Normal)
+              .fontColor(this.rankType === 'expense' ? Color.White : $r('app.color.text_secondary'))
+              .backgroundColor(this.rankType === 'expense' ?
+                $r('app.color.accent_orange') : Color.Transparent)
+              .borderRadius(15)
+              .padding({ left: 13, right: 13, top: 6, bottom: 6 })
+              .onClick(() => { this.switchRankType('expense'); });
+            Text('收入')
+              .fontSize(13)
+              .fontWeight(this.rankType === 'income' ? FontWeight.Bold : FontWeight.Normal)
+              .fontColor(this.rankType === 'income' ? Color.White : $r('app.color.text_secondary'))
+              .backgroundColor(this.rankType === 'income' ?
+                $r('app.color.income_green') : Color.Transparent)
+              .borderRadius(15)
+              .padding({ left: 13, right: 13, top: 6, bottom: 6 })
+              .onClick(() => { this.switchRankType('income'); });
+          }
+          .backgroundColor($r('app.color.surface_secondary'))
+          .borderRadius(18)
+          .padding(3);
         }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        .padding({ left: 16, right: 14, top: 14 });
+
+        // 操作提示
+        Text('点分类看全部记录 · 点 ▾ 展开明细排行 · 点明细行下钻')
+          .fontSize(11)
+          .fontColor($r('app.color.text_secondary'))
+          .padding({ left: 16, right: 14 })
+          .margin({ top: 3, bottom: 8 });
+
+        Column() {
+          // key 带内容签名 + 展开态 + 明细签名：切周期/类型/展开时必重建，不残留旧行
+          ForEach(this.categoryStats, (stat: CategoryStat, index: number) => {
+            this.buildRankItem(stat, index);
+          }, (stat: CategoryStat, index: number) =>
+            `${stat.name}|${stat.type}|${stat.icon}|${stat.amount.toFixed(2)}|` +
+            `${stat.percent.toFixed(1)}|${stat.color}|${index}|${this.hideAmount ? 'h' : 's'}|` +
+            `${this.expandedCategory === stat.name ? 'open' : 'closed'}|${stat.details.length}`);
+
+          if (this.categoryStats.length === 0) {
+            Text(this.isLoading ? '加载中…' :
+              (this.rankType === 'income' ? '该周期暂无收入' : '暂无数据'))
+              .fontSize(14)
+              .fontColor($r('app.color.text_secondary'))
+              .width('100%')
+              .padding({ top: 34, bottom: 36 })
+              .textAlign(TextAlign.Center);
+          }
+        }
+        .width('100%');
       }
       .width('100%')
       .backgroundColor($r('app.color.card_background'))
-      .borderRadius(20)
-      .shadow({ radius: 12, color: $r('app.color.shadow_color'), offsetY: 4 });
+      .borderRadius(RADIUS_CARD)
+      .border({ width: 1, color: $r('app.color.border_soft') })
+      .shadow({ radius: 12, color: $r('app.color.shadow_color'), offsetY: 4 })
+      .margin({ bottom: 4 });
     }
     .width('100%')
     .padding({ left: 16, right: 16 });
   }
 
-  /** v19 排行单项：主体下钻分类，右侧 ⌄ 展开明细排行，展开区明细行下钻明细 */
+  /** v19 排行单项：主体下钻分类，右侧 ▾ 展开明细排行，展开区明细行下钻明细 */
   @Builder
   buildRankItem(stat: CategoryStat, index: number) {
     Column() {
       Row() {
         Row() {
+          // 名次徽章：固定 22 宽，保证各行名称列起点一致
           Text(`${index + 1}`)
-            .fontSize(14)
+            .fontSize(12)
             .fontWeight(FontWeight.Bold)
-            .fontColor(index < 3 ? $r('app.color.accent_orange') : $r('app.color.text_secondary'))
-            .width(24);
+            .fontColor(index < 3 ? $r('app.color.category_text_selected') : $r('app.color.text_secondary'))
+            .backgroundColor(index < 3 ? $r('app.color.category_bg_selected') : $r('app.color.surface_secondary'))
+            .borderRadius(8)
+            .width(22)
+            .height(22)
+            .textAlign(TextAlign.Center);
 
+          // 分类图标固定 26 宽：不同 emoji 宽度不再把名称列挤歪
           Text(stat.icon)
-            .fontSize(20)
-            .margin({ left: 8, right: 10 });
+            .fontSize(18)
+            .width(26)
+            .textAlign(TextAlign.Center)
+            .margin({ left: 8, right: 8 });
 
           Column() {
             Row() {
@@ -1499,135 +1521,181 @@ export struct StatsContent {
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('app.color.text_primary'))
                 .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis });
-
-              Blank();
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1);
 
               Text(this.hideAmount ? '¥ ****' : '¥' + stat.amount.toFixed(2))
                 .fontSize(14)
                 .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.text_primary'));
+                .fontColor($r('app.color.text_primary'))
+                .margin({ left: 8 });
             }
-            .width('100%')
-            .margin({ bottom: 4 });
+            .width('100%');
 
             Row() {
               Row()
                 .width(`${Math.min(stat.percent, 100)}%`)
-                .height(8)
-                .borderRadius(4)
+                .height(6)
+                .borderRadius(3)
                 .backgroundColor(stat.color);
             }
             .width('100%')
-            .height(8)
-            .borderRadius(4)
-            .backgroundColor($r('app.color.progress_track'));
+            .height(6)
+            .borderRadius(3)
+            .backgroundColor($r('app.color.progress_track'))
+            .margin({ top: 7 });
 
-            Text(stat.percent.toFixed(1) + '% · ' + stat.details.length + ' 个明细')
-              .fontSize(11)
-              .fontColor($r('app.color.text_secondary'))
-              .width('100%')
-              .textAlign(TextAlign.Start)
-              .margin({ top: 2 });
+            // 占比居左、明细数居右：两端固定，不随文字长度漂移
+            Row() {
+              Text(stat.percent.toFixed(1) + '%')
+                .fontSize(11)
+                .fontColor($r('app.color.text_secondary'));
+              Blank();
+              Text(stat.details.length + ' 个明细')
+                .fontSize(11)
+                .fontColor($r('app.color.text_secondary'));
+            }
+            .width('100%')
+            .margin({ top: 6 });
           }
           .layoutWeight(1);
         }
         .layoutWeight(1)
+        .alignItems(VerticalAlign.Center)
         .onClick(() => {
           const period: string = this.categoryStatsPeriod.length > 0 ?
             this.categoryStatsPeriod : this.selectedKey;
           this.onDrillDown(period, stat.name, stat.type, '');
         });
 
-        // 展开/收起明细排行（与下钻手势分离，40vp 触控区）
+        // 展开/收起明细排行（与下钻手势分离，独立触控区）
         Text(this.expandedCategory === stat.name ? '▴' : '▾')
-          .fontSize(20)
+          .fontSize(16)
           .fontColor(this.expandedCategory === stat.name ?
             $r('app.color.accent_orange') : $r('app.color.text_secondary'))
-          .width(40)
-          .height(48)
+          .width(32)
+          .height(36)
           .textAlign(TextAlign.Center)
-          .margin({ left: 2 })
+          .borderRadius(12)
+          .backgroundColor(this.expandedCategory === stat.name ?
+            $r('app.color.surface_secondary') : Color.Transparent)
+          .margin({ left: 4 })
           .onClick(() => {
             this.expandedCategory = this.expandedCategory === stat.name ? '' : stat.name;
           });
       }
       .width('100%')
-      .padding({ left: 16, right: 8, top: 14, bottom: 14 })
+      .padding({ left: 16, right: 12, top: 12, bottom: 12 })
       .alignItems(VerticalAlign.Center);
 
       if (this.expandedCategory === stat.name) {
+        // 内嵌明细卡：左缩进到分类图标下方，右留 14；名称起点与父分类名称列对齐
         Column() {
-          ForEach(stat.details, (d: DetailStat, dIndex: number) => {
-            this.buildDetailRankItem(stat, d, dIndex);
-          }, (d: DetailStat, dIndex: number) =>
-            `${stat.name}|${d.name}|${d.amount.toFixed(2)}|${d.percent.toFixed(1)}|` +
-            `${d.count}|${dIndex}|${this.hideAmount ? 'h' : 's'}`);
+          Column() {
+            ForEach(stat.details, (d: DetailStat, dIndex: number) => {
+              this.buildDetailRankItem(stat, d, dIndex);
+            }, (d: DetailStat, dIndex: number) =>
+              `${stat.name}|${d.name}|${d.amount.toFixed(2)}|${d.percent.toFixed(1)}|` +
+              `${d.count}|${dIndex}|${this.hideAmount ? 'h' : 's'}`);
+          }
+          .width('100%')
+          .backgroundColor($r('app.color.surface_secondary'))
+          .borderRadius(14)
+          .padding({ left: 8, right: 10, top: 2, bottom: 2 });
         }
         .width('100%')
-        .backgroundColor($r('app.color.surface_secondary'))
-        .padding({ left: 52, right: 16, top: 6, bottom: 10 });
+        .padding({ left: 52, right: 14, bottom: 12 });
+      }
+
+      if (index < this.categoryStats.length - 1) {
+        Row() {
+          Divider()
+            .strokeWidth(1)
+            .color($r('app.color.divider'))
+            .width('100%');
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16 });
       }
     }
     .width('100%');
   }
 
-  /** v19 明细排行行：点行下钻到「项目·明细」；未填明细桶下钻到分类全部 */
+  /** v19 明细排行行：名称/占比/金额固定列宽对齐；未填明细桶下钻到分类全部 */
   @Builder
   buildDetailRankItem(stat: CategoryStat, d: DetailStat, dIndex: number) {
-    Row() {
-      Text(`${dIndex + 1}`)
-        .fontSize(12)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(dIndex < 3 ? $r('app.color.accent_orange') : $r('app.color.text_secondary'))
-        .width(20);
+    Column() {
+      Row() {
+        // 名次列固定 14
+        Text(`${dIndex + 1}`)
+          .fontSize(11)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(dIndex < 3 ? $r('app.color.accent_orange') : $r('app.color.text_secondary'))
+          .width(14)
+          .textAlign(TextAlign.Center);
 
-      Column() {
+        // 名称列（弹性省略）+ 笔数小字
         Row() {
           Text(d.name.length > 0 ? d.name : '未填明细')
-            .fontSize(14)
+            .fontSize(13)
             .fontColor(d.name.length > 0 ?
               $r('app.color.text_primary') : $r('app.color.text_secondary'))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1);
 
-          Text(this.hideAmount ? '¥ ****' : '¥' + d.amount.toFixed(2))
-            .fontSize(13)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_primary'));
+          Text(`${d.count}笔`)
+            .fontSize(10)
+            .fontColor($r('app.color.text_light'))
+            .margin({ left: 4 });
         }
-        .width('100%')
-        .margin({ bottom: 3 });
+        .layoutWeight(1)
+        .alignItems(VerticalAlign.Center)
+        .margin({ left: 6 });
 
+        // 占比列固定 48，右对齐：所有明细行的百分比落同一条竖线
+        Text(d.percent.toFixed(1) + '%')
+          .fontSize(11)
+          .fontColor($r('app.color.text_secondary'))
+          .width(48)
+          .textAlign(TextAlign.End)
+          .margin({ left: 4 });
+
+        // 金额列固定 80，右对齐：所有明细行的金额落同一条竖线
+        Text(this.hideAmount ? '¥ ****' : '¥' + d.amount.toFixed(2))
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
+          .width(80)
+          .textAlign(TextAlign.End)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .margin({ left: 4 });
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center);
+
+      // 进度条：左缩进 20（14 名次列 + 6 间距）与名称列起点对齐
+      Row() {
         Row() {
           Row()
             .width(`${Math.min(d.percent, 100)}%`)
-            .height(6)
-            .borderRadius(3)
+            .height(4)
+            .borderRadius(2)
             .backgroundColor(stat.color)
-            .opacity(0.75);
+            .opacity(0.8);
         }
         .width('100%')
-        .height(6)
-        .borderRadius(3)
+        .height(4)
+        .borderRadius(2)
         .backgroundColor($r('app.color.progress_track'));
-
-        Text(d.percent.toFixed(1) + '% · ' + d.count + ' 笔')
-          .fontSize(11)
-          .fontColor($r('app.color.text_secondary'))
-          .margin({ top: 2 });
       }
-      .layoutWeight(1);
-
-      Text('›')
-        .fontSize(20)
-        .fontColor($r('app.color.text_secondary'))
-        .margin({ left: 6 });
+      .width('100%')
+      .padding({ left: 20 })
+      .margin({ top: 5 });
     }
     .width('100%')
-    .padding({ top: 8, bottom: 8 })
-    .alignItems(VerticalAlign.Center)
+    .padding({ top: 7, bottom: 7 })
     .onClick(() => {
       const period: string = this.categoryStatsPeriod.length > 0 ?
         this.categoryStatsPeriod : this.selectedKey;
