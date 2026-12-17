@@ -626,7 +626,7 @@ export struct StatsContent {
     }
 
     const stats: CategoryStat[] = [];
-    const typeCategories: CategoryItem[] = getCategoriesByType(type);
+    const typeCategories: CategoryItem[] = getCategoriesByType(type === 'income' ? 'income' : 'expense');
 
     categoryMap.forEach((cents: number, category: string) => {
       const catItem: CategoryItem | undefined = typeCategories.find(c => c.name === category);
