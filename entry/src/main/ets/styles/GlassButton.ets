@@ -97,18 +97,6 @@ export class GlassDanger implements AttributeModifier<ButtonAttribute> {
   }
 }
 
-/** 键盘按键：只保留按压回弹与原底色（v16 去细边与阴影，圆角 16 由调用方设） */
-export class GlassKey implements AttributeModifier<ButtonAttribute> {
-  applyNormalAttribute(instance: ButtonAttribute): void {
-    instance
-      .scale({ x: 1, y: 1 })
-      .opacity(1);
-  }
-  applyPressedAttribute(instance: ButtonAttribute): void {
-    instance.scale({ x: BTN_PRESS_SCALE, y: BTN_PRESS_SCALE }).opacity(BTN_ICON_PRESS_OPACITY);
-  }
-}
-
 /** 弹窗主按钮：48vp 高 / 圆角 24，与 GlassPrimary 同款按压回弹 */
 export class GlassDialogPrimary implements AttributeModifier<ButtonAttribute> {
   applyNormalAttribute(instance: ButtonAttribute): void {

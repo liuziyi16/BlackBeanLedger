@@ -258,13 +258,22 @@ export class RecordDatabase {
       throw new Error('数据库未初始化');
     }
     const target: Record | null = await this.getRecordById(id);
+    // v20 审计修复：只有本次新建的墓碑才可回滚（删除失败/记录已不存在时清掉，
+    // 否则残留墓碑会在下次同步时误删服务端记录，而本地这条并未被删掉）
+    let tombstoneNew: boolean = false;
+    let tombstoneUuid: string = '';
+    let tombstoneRid: number = 0;
     if (target) {
       const uuid: string = target.clientUuid !== undefined && target.clientUuid !== null ?
         target.clientUuid : '';
       const rid: number = target.remoteId !== undefined && target.remoteId !== null ?
         target.remoteId : 0;
       if (uuid.length > 0 || rid > 0) {
+        const existed: boolean = await this.hasPendingDelete(uuid, rid);
         await this.addPendingDelete(uuid, rid);
+        tombstoneNew = !existed;
+        tombstoneUuid = uuid;
+        tombstoneRid = rid;
       }
     }
     const predicates: relationalStore.RdbPredicates =
@@ -278,6 +287,13 @@ export class RecordDatabase {
       }
       console.info(`RecordDatabase: 删除记录成功, id=${id}`);
     } catch (err) {
+      if (tombstoneNew) {
+        try {
+          await this.removePendingDelete(tombstoneUuid, tombstoneRid);
+        } catch (rollbackErr) {
+          console.error(`RecordDatabase: 回滚待删墓碑失败, ${JSON.stringify(rollbackErr)}`);
+        }
+      }
       const e = err as Error;
       if (e.message === '记录已不存在') {
         throw new Error('记录已不存在');
@@ -511,8 +527,11 @@ export class RecordDatabase {
     }
     const existing: PendingDelete[] = await this.getPendingDeletes();
     for (const p of existing) {
-      if (p.clientUuid === uuid && uuid.length > 0) {
-        if (remoteId > 0 && p.remoteId !== remoteId) {
+      // uuid 优先；老数据没有 uuid 时按 remote_id 去重，避免每次删除插入重复墓碑
+      const sameUuid: boolean = uuid.length > 0 && p.clientUuid === uuid;
+      const sameRid: boolean = uuid.length === 0 && remoteId > 0 && p.remoteId === remoteId;
+      if (sameUuid || sameRid) {
+        if (sameUuid && remoteId > 0 && p.remoteId !== remoteId) {
           const bucket: relationalStore.ValuesBucket = { 'remote_id': remoteId };
           const predicates: relationalStore.RdbPredicates =
             new relationalStore.RdbPredicates(DEL_TABLE);
@@ -527,6 +546,38 @@ export class RecordDatabase {
       'remote_id': remoteId
     };
     await this.rdbStore.insert(DEL_TABLE, bucket);
+  }
+
+  /** 是否已有对应墓碑（uuid 优先；无 uuid 的老记录按 remote_id 匹配） */
+  private async hasPendingDelete(uuid: string, remoteId: number): Promise<boolean> {
+    const all: PendingDelete[] = await this.getPendingDeletes();
+    for (const p of all) {
+      if (uuid.length > 0) {
+        if (p.clientUuid === uuid) {
+          return true;
+        }
+      } else if (remoteId > 0 && p.remoteId === remoteId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** 回滚本次新建的墓碑（删本地记录失败或记录已不存在时调用） */
+  private async removePendingDelete(uuid: string, remoteId: number): Promise<void> {
+    if (!this.rdbStore) {
+      return;
+    }
+    const predicates: relationalStore.RdbPredicates =
+      new relationalStore.RdbPredicates(DEL_TABLE);
+    if (uuid.length > 0) {
+      predicates.equalTo('client_uuid', uuid);
+    } else if (remoteId > 0) {
+      predicates.equalTo('remote_id', remoteId);
+    } else {
+      return;
+    }
+    await this.rdbStore.delete(predicates);
   }
 
   /** 待删墓碑条数（轮询判断本地是否有未推送变更） */

@@ -2,6 +2,7 @@ import { router } from '@kit.ArkUI';
 import { Record } from '../model/RecordModel';
 import { RecordDatabase } from '../database/RecordDatabase';
 import { DateUtil } from '../utils/DateUtil';
+import { formatAmount as formatAmountText } from '../utils/AmountUtil';
 import { getCategoriesByType, CategoryItem, categoryLabel } from '../constants/CategoryConstants';
 import { GlassIcon } from '../styles/GlassButton';
 import { RADIUS_CARD, RADIUS_CARD_LARGE } from '../styles/DesignTokens';
@@ -1708,14 +1709,9 @@ export struct StatsContent {
     return this.hideAmount ? '¥ ****' : '¥' + this.formatAmount(amount);
   }
 
-  /** 格式化金额（千分位） */
+  /** 格式化金额（千分位）：统一走 AmountUtil（保留负号，与 Index 同口径） */
   private formatAmount(amount: number): string {
-    // 保留符号：结余为负时要显示负号（与 Index 的 formatAmount 一致）
-    const absAmount: number = Math.abs(amount);
-    const parts: string[] = absAmount.toFixed(2).split('.');
-    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-    const sign: string = amount < 0 ? '-' : '';
-    return sign + parts.join('.');
+    return formatAmountText(amount);
   }
 }
 

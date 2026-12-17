@@ -398,16 +398,19 @@ export class CategoryStore {
     }
     if (changed && this.prefs) {
       try {
-        await this.prefs.put(KEY_EXPENSE, JSON.stringify(this.expense));
-        await this.prefs.put(KEY_INCOME, JSON.stringify(this.income));
-        await this.prefs.put(KEY_DETAIL, JSON.stringify(this.detail));
-        await this.prefs.put(KEY_FULL, JSON.stringify(this.full));
-        await this.prefs.put(KEY_COLOR_DETAIL, this.serializeColors(this.colorDetail));
-        await this.prefs.put(KEY_COLOR_CAT, this.serializeColors(this.colorCat));
-        await this.prefs.put(KEY_COLOR_FLAG, this.serializeColors(this.colorFlag));
-        await this.prefs.put(KEY_DETAIL_MAP, this.serializeDetailMap(this.detailMap));
-        await this.prefs.put(KEY_ORDER_PROJECT, JSON.stringify(this.orderProject));
-        await this.prefs.put(KEY_ORDER_DETAIL, this.serializeDetailMap(this.orderDetail));
+        // 各项互相独立：并行写入后统一 flush，缩短同步完成后的落盘耗时
+        await Promise.all([
+          this.prefs.put(KEY_EXPENSE, JSON.stringify(this.expense)),
+          this.prefs.put(KEY_INCOME, JSON.stringify(this.income)),
+          this.prefs.put(KEY_DETAIL, JSON.stringify(this.detail)),
+          this.prefs.put(KEY_FULL, JSON.stringify(this.full)),
+          this.prefs.put(KEY_COLOR_DETAIL, this.serializeColors(this.colorDetail)),
+          this.prefs.put(KEY_COLOR_CAT, this.serializeColors(this.colorCat)),
+          this.prefs.put(KEY_COLOR_FLAG, this.serializeColors(this.colorFlag)),
+          this.prefs.put(KEY_DETAIL_MAP, this.serializeDetailMap(this.detailMap)),
+          this.prefs.put(KEY_ORDER_PROJECT, JSON.stringify(this.orderProject)),
+          this.prefs.put(KEY_ORDER_DETAIL, this.serializeDetailMap(this.orderDetail))
+        ]);
         await this.prefs.flush();
       } catch (err) {
         // 缓存写失败不影响本次使用
@@ -447,31 +450,37 @@ export class CategoryStore {
     if (order.length === 0) {
       return names.slice();
     }
-    const out: string[] = [];
-    const used: boolean[] = new Array(order.length).fill(false);
-    for (const n of names) {
-      const key: string = this.alignOrderKey(n, order);
-      const idx: number = order.indexOf(key);
-      if (idx >= 0 && !used[idx]) {
-        used[idx] = true;
-      }
-    }
+    // 每个名字只对齐一次并把结果放到对应顺序槽：原实现按槽位反复扫描 names +
+    // alignOrderKey 每次线性扫 order，数据量上来后是 O(n²·m)，这里降为 O(n·m)
+    const orderIndex: Map<string, number> = new Map();
     for (let i = 0; i < order.length; i++) {
-      if (!used[i]) {
-        continue;
-      }
-      for (const n of names) {
-        const key: string = this.alignOrderKey(n, order);
-        if (order.indexOf(key) === i) {
-          out.push(n);
-        }
+      if (!orderIndex.has(order[i])) {
+        orderIndex.set(order[i], i);
       }
     }
+    const buckets: string[][] = [];
+    for (let i = 0; i < order.length; i++) {
+      const bucket: string[] = [];
+      buckets.push(bucket);
+    }
+    const outside: string[] = [];
     for (const n of names) {
       const key: string = this.alignOrderKey(n, order);
-      if (order.indexOf(key) < 0) {
+      const idx: number | undefined = orderIndex.get(key);
+      if (idx !== undefined) {
+        buckets[idx].push(n);
+      } else {
+        outside.push(n);
+      }
+    }
+    const out: string[] = [];
+    for (let i = 0; i < buckets.length; i++) {
+      for (const n of buckets[i]) {
         out.push(n);
       }
+    }
+    for (const n of outside) {
+      out.push(n);
     }
     return out;
   }
@@ -574,6 +583,30 @@ export class CategoryStore {
     }
     const moveInMap = (m: Map<string, string[]>): void => {
       const oldList: string[] | undefined = m.get(oldProject);
+      if (oldProject === newProject) {
+        // 同项目内改名：原位替换，保留手动排好的顺序（旧实现删旧名再追加会掉到末尾）
+        if (oldList !== undefined) {
+          const replaced: string[] = [];
+          for (const n of oldList) {
+            const v: string = n === oldDetail ? newDetail : n;
+            if (replaced.indexOf(v) < 0) {
+              replaced.push(v);
+            }
+          }
+          if (replaced.indexOf(newDetail) < 0) {
+            replaced.push(newDetail);
+          }
+          m.set(newProject, replaced);
+        } else {
+          const newList: string[] | undefined = m.get(newProject);
+          const merged: string[] = newList !== undefined ? newList.slice() : [];
+          if (merged.indexOf(newDetail) < 0) {
+            merged.push(newDetail);
+          }
+          m.set(newProject, merged);
+        }
+        return;
+      }
       if (oldList !== undefined) {
         const rest: string[] = [];
         for (const n of oldList) {

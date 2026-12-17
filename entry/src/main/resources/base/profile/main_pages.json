@@ -6,8 +6,6 @@
     "pages/RecordDetailPage",
     "pages/SettingsPage",
     "pages/DarkModePage",
-    "pages/BudgetSetPage",
-    "pages/ExportChartPage",
     "pages/SyncSettingsPage"
   ]
 }

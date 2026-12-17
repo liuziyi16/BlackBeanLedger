@@ -30,7 +30,8 @@ export class BudgetPreferences {
    * 保存月度预算（元）；0 表示清除。
    * @returns true 表示已写入；金额非法（NaN/Infinity/负数）或存储未初始化时
    * 返回 false，本次不写。返回 false 而不是抛错，是因为调用方
-   * BudgetSetPage.onSave 没有 try/catch，抛错会变成未处理异常。
+   * 预算设置入口已下线（设置页只保留数据同步 / 深色模式），此处仍保留包装
+   * 以兼容旧版本已保存的预算值与记账页的超支提醒。
    */
   async putBudget(amount: number): Promise<boolean> {
     if (!Number.isFinite(amount) || amount < 0) {

@@ -333,11 +333,9 @@ struct SyncSettingsPage {
       return;
     }
     this.activeIndex = index;
+    // 先更新内存索引（界面立即切到目标服务器），再通过 setActiveIndex 持久化
     this.config.setActiveIndex(index);
     this.markDraftDirty();
-    // 注意：先设内存索引再落盘；但 SyncConfig 目前没有任何持久化 activeIndex 的方法
-    // （persistServers 是私有的、只写 servers 列表，saveServers 也不写索引，重启后索引会丢），
-    // 需另一位负责人给 SyncConfig 加 K_ACTIVE 索引持久化，这里只保证本次运行内一致。
     await this.saveConfig();
     this.toastIfPresent('已切换服务器', 1500);
   }
@@ -598,8 +596,8 @@ struct SyncSettingsPage {
         if (this.isLanOf(uid)) {
           Text('局域网')
             .fontSize(10)
-            .fontColor('#FFFFFF')
-            .backgroundColor('#2E7D32')
+            .fontColor($r('app.color.text_on_dark'))
+            .backgroundColor($r('app.color.lan_badge_bg'))
             .borderRadius(4)
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
             .margin({ left: 8 });

@@ -4,6 +4,7 @@ import { common } from '@kit.AbilityKit';
 import { Record } from '../model/RecordModel';
 import { RecordDatabase } from '../database/RecordDatabase';
 import { DateUtil } from '../utils/DateUtil';
+import { formatAmount as formatAmountText } from '../utils/AmountUtil';
 import { BudgetPreferences } from '../utils/BudgetPreferences';
 import { HERO_CARD_HEIGHT, RADIUS_CARD, RADIUS_CARD_LARGE, RECORD_CARD_GAP, RECORD_CARD_HEIGHT, RECORD_CARD_ICON_SIZE, RECORD_CARD_MARGIN_H, SHADOW_CARD_OFFSET_Y, SHADOW_RECORD_RADIUS } from '../styles/DesignTokens';
 import { getCategoryIcon, categoryLabel } from '../constants/CategoryConstants';
@@ -3100,13 +3101,9 @@ struct Index {
     return c !== undefined && c.length > 0 ? c : $r('app.color.accent_orange');
   }
 
-  /** 格式化金额（千分位） */
+  /** 格式化金额（千分位）：统一走 AmountUtil，本类保留同名转发方便模板内调用 */
   private formatAmount(amount: number): string {
-    const absAmount: number = Math.abs(amount);
-    const parts: string[] = absAmount.toFixed(2).split('.');
-    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-    const sign: string = amount < 0 ? '-' : '';
-    return sign + parts.join('.');
+    return formatAmountText(amount);
   }
 }
 

@@ -97,6 +97,10 @@
       "value": "#16A34A"
     },
     {
+      "name": "lan_badge_bg",
+      "value": "#2E7D32"
+    },
+    {
       "name": "accent_blue",
       "value": "#3B82F6"
     },

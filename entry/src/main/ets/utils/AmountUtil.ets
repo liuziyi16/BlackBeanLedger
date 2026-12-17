@@ -45,3 +45,15 @@ export function roundToCents(n: number): number {
 export function formatSigned(amount: number): string {
   return amount.toFixed(2);
 }
+
+/**
+ * 格式化金额（千分位 + 两位小数，保留负号）：1234.5 → "1,234.50"。
+ * 统一收口此前 Index / StatsPage 各一份的重复实现（口径必须完全一致）。
+ */
+export function formatAmount(amount: number): string {
+  const absAmount: number = Math.abs(amount);
+  const parts: string[] = absAmount.toFixed(2).split('.');
+  parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const sign: string = amount < 0 ? '-' : '';
+  return sign + parts.join('.');
+}
