@@ -9,7 +9,7 @@ import { getCategoriesByType, EXPENSE_CATEGORIES, CategoryItem } from '../consta
 import { BudgetPreferences } from '../utils/BudgetPreferences';
 import { TabSwitcher } from '../components/TabSwitcher';
 import { CategoryStore } from '../common/CategoryStore';
-import { SyncService, SyncResult } from '../common/SyncService';
+import { SyncService } from '../common/SyncService';
 import { SyncConfig } from '../common/SyncConfig';
 import { GlassGhost, GlassIcon, GlassPrimary } from '../styles/GlassButton';
 
@@ -663,22 +663,22 @@ export struct AddRecordContent {
     });
   }
 
-  /** 保存后静默同步：本地已落库并标脏，即使此刻无网也会在下一轮轮询补推。
-   *  自动同步开关关掉时不跑（v13 修：旧版关掉开关保存后照样同步）。 */
+  /**
+   * 保存后自动同步：本地已落库并标脏，即使此刻无网也会在下一轮轮询补推。
+   * 自动同步开关关掉时不跑（v13 修：旧版关掉开关保存后照样同步）。
+   * v20：进度/完成/失败统一由首页顶部同步进度卡呈现（SyncService 进度
+   * 事件），这里不再弹 toast，避免与进度卡重复报同一件事；保存本身的
+   * 反馈是弹窗关闭/退回列表 + 新记录出现。
+   */
   private async autoSyncAfterSave(): Promise<void> {
     try {
       const config: SyncConfig = SyncConfig.getInstance();
       if (!config.isReady() || !config.isAutoSync()) {
         return;
       }
-      const result: SyncResult = await SyncService.getInstance().quickSync();
-      if (result.ok) {
-        promptAction.showToast({ message: '已保存并同步到服务端', duration: 1500 });
-      } else {
-        promptAction.showToast({ message: '已保存，将自动重试同步', duration: 1500 });
-      }
+      await SyncService.getInstance().quickSync();
     } catch (e) {
-      // 同步失败不打扰用户，记账数据已在本地，等待下次自动同步
+      // 同步失败已由进度卡呈现，记账数据已在本地，等待下次自动同步
     }
   }
 

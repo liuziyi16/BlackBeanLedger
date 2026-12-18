@@ -31,6 +31,26 @@ export interface SyncResult {
   busy: boolean;
 }
 
+/**
+ * v20 同步进度事件（纯观察，不改变同步顺序/冲突规则）：
+ * stage 1=连接 2=拉取 3=推送 4=合并 5=完成 6=失败；
+ * percent 为阶段里程碑（8/24/46/62/86/100），界面侧再平滑动画；
+ * pushed/pulled 为截至当前阶段的累计条数；detail 为副文案；
+ * updatedAt 供界面从路由页返回时判断快照是否还新鲜。
+ * 只有用户可感知的同步（下拉/保存/删除/设置页手动）发事件，
+ * 30 秒轮询的静默同步不发，避免进度卡无故弹出。
+ */
+export interface SyncProgress {
+  stage: number;
+  percent: number;
+  pushed: number;
+  pulled: number;
+  detail: string;
+  /** 标题覆盖（空串=按阶段取默认标题）；仅界面本地提示帧用 */
+  title: string;
+  updatedAt: number;
+}
+
 /** 分类刷新结果：ok=拉取成功，changed=缓存真有变化（界面才需刷新） */
 export interface CategoryRefreshOutcome {
   ok: boolean;
@@ -84,6 +104,9 @@ export class SyncService {
    * 没有这个通知拉到的数据会永久不可见直到手动操作。
    */
   private syncListeners: (() => void)[] = [];
+  /** v20：同步进度监听者 + 最近一次进度快照（界面返回时补读） */
+  private progressListeners: ((p: SyncProgress) => void)[] = [];
+  private lastProgress: SyncProgress | null = null;
   /** 轮询选路/问 rev 进行中标记：探活慢时防 30 秒定时器叠加并发轮询 */
   private polling: boolean = false;
   /** 分类刷新在途任务（同 uid 合并共用一份）与其 uid / 代次 */
@@ -121,6 +144,48 @@ export class SyncService {
   /** v15：注销同步完成监听（页面销毁时调用，防写已销毁组件） */
   removeSyncListener(fn: () => void): void {
     this.syncListeners = this.syncListeners.filter((one: () => void): boolean => one !== fn);
+  }
+
+  /** v20：注册同步进度监听（同一函数重复注册只保留一份） */
+  addProgressListener(fn: (p: SyncProgress) => void): void {
+    if (this.progressListeners.indexOf(fn) < 0) {
+      this.progressListeners.push(fn);
+    }
+  }
+
+  /** v20：注销同步进度监听（页面销毁时调用，防写已销毁组件） */
+  removeProgressListener(fn: (p: SyncProgress) => void): void {
+    this.progressListeners =
+      this.progressListeners.filter((one: (p: SyncProgress) => void): boolean => one !== fn);
+  }
+
+  /** v20：最近一次进度快照；从编辑/详情页返回时界面据此补显（可能已完成） */
+  getLastProgress(): SyncProgress | null {
+    return this.lastProgress;
+  }
+
+  /**
+   * v20：发一帧进度。show=false（轮询静默同步）时完全不发、也不动快照，
+   * 免得把用户正在看的下拉/保存进度冲掉。监听者抛错不影响同步本身。
+   */
+  private emitProgress(show: boolean, stage: number, percent: number,
+    pushed: number, pulled: number, detail: string): void {
+    if (!show) {
+      return;
+    }
+    const p: SyncProgress = {
+      stage: stage, percent: percent, pushed: pushed, pulled: pulled,
+      detail: detail, title: '', updatedAt: Date.now()
+    };
+    this.lastProgress = p;
+    const listeners: ((p: SyncProgress) => void)[] = this.progressListeners.slice();
+    for (const fn of listeners) {
+      try {
+        fn(p);
+      } catch (e) {
+        console.error('SyncService: 进度监听者执行失败');
+      }
+    }
   }
 
   /** 逐个通知监听者；单个监听者抛错不影响同步结论与其余监听者 */
@@ -227,18 +292,25 @@ export class SyncService {
     if (this.running || this.polling) {
       return this.emptyResult(false, '同步进行中', true);
     }
-    return this.syncInternal(full);
+    return this.syncInternal(full, true);
   }
 
-  /** 真正执行一轮同步；轮询路径已持有 polling 标记，走这里绕过上面的互斥检查 */
-  private async syncInternal(full: boolean): Promise<SyncResult> {
+  /**
+   * 真正执行一轮同步；轮询路径已持有 polling 标记，走这里绕过上面的互斥检查。
+   * showProgress=false 仅轮询静默同步用：不发进度事件（见 SyncProgress 注释）。
+   */
+  private async syncInternal(full: boolean, showProgress: boolean): Promise<SyncResult> {
     if (this.running) {
       return this.emptyResult(false, '同步进行中', true);
     }
     if (!this.config.isReady()) {
+      this.emitProgress(showProgress, 6, 0, 0, 0, '请先在设置里填写服务器地址和 API Key');
       return this.emptyResult(false, '请先在设置里填写服务器地址和 API Key');
     }
     this.running = true;
+    // v20：当前里程碑百分比，失败时进度条停在失败处而不是跳满格
+    let progressPercent: number = 8;
+    this.emitProgress(showProgress, 1, progressPercent, 0, 0, '正在连接服务器…');
     let pushed: number = 0;
     let pushedNew: number = 0;
     let pushedUpdated: number = 0;
@@ -278,6 +350,8 @@ export class SyncService {
       }
 
       // ---------- 0. 刷新分类 + 拉全量快照 ----------
+      progressPercent = 24;
+      this.emitProgress(showProgress, 2, progressPercent, 0, 0, '正在拉取分类与远端数据…');
       // 用本轮捕获的 client/uid 刷分类，不在刷新途中重读 active（可能已被切走）；
       // 只有缓存真变化才算 categoriesRefreshed 触发界面通知
       const catOutcome: CategoryRefreshOutcome =
@@ -301,6 +375,9 @@ export class SyncService {
           remoteByRid.set(rid, r);
         }
       }
+      progressPercent = 46;
+      this.emitProgress(showProgress, 2, progressPercent, 0, 0,
+        `远端共 ${snapshot.records.length} 条，正在比对本地变更…`);
       const baseline: Map<string, string> = await this.config.getSyncBaseline();
       const lastSyncAt: number = await this.config.getLastSyncAt();
 
@@ -325,6 +402,11 @@ export class SyncService {
       dels = await this.db.getPendingDeletes();
 
       // ---------- 1. 推删除 ----------
+      progressPercent = 62;
+      this.emitProgress(showProgress, 3, progressPercent, 0, 0,
+        dels.length + dirtyBefore.length > 0 ?
+          `正在推送本地变更（待推送 ${dels.length + dirtyBefore.length} 条）…` :
+          '本地无待推送变更，正在确认…');
       const deletedUuids: string[] = [];
       if (dels.length > 0) {
         const delItems: PushItem[] = [];
@@ -526,6 +608,8 @@ export class SyncService {
       }
 
       // ---------- 3. 合并远端快照 ----------
+      progressPercent = 86;
+      this.emitProgress(showProgress, 4, progressPercent, pushed, 0, '正在合并远端变更…');
       const pendingNow: PendingDelete[] = await this.db.getPendingDeletes();
       const pendingUuids: string[] = [];
       const pendingRids: number[] = [];
@@ -661,6 +745,16 @@ export class SyncService {
       // 实际通知放在 finally 里 running 复位之后，监听者里再触发
       // 同步/轮询不会被本轮 running 挡住。失败路径永不通知。
       shouldNotify = ok && (pulled > 0 || removed > 0 || conflicts > 0 || categoriesRefreshed);
+      if (ok) {
+        const doneDetail: string = pushed + pulled + removed > 0 ?
+          `新增 ${pushedNew + pulledNew} 条 · 更新 ${pushedUpdated + pulledUpdated} 条 · 删除 ${pushedDeleted + removed} 条` +
+          (conflicts > 0 ? ` · 冲突 ${conflicts} 条已保留副本` : '') :
+          '已是最新，无变更';
+        this.emitProgress(showProgress, 5, 100, pushed, pulled, doneDetail);
+      } else {
+        this.emitProgress(showProgress, 6, progressPercent, pushed, pulled,
+          `${problems.length} 条未同步成功${reasonText}，稍后将自动重试`);
+      }
       return result;
     } catch (e) {
       const err = e as Error;
@@ -680,6 +774,8 @@ export class SyncService {
         pulledUpdated: pulledUpdated, skipped: skipped,
         removed: removed, conflicts: conflicts, message: msg, busy: false
       };
+      this.emitProgress(showProgress, 6, progressPercent, pushed, pulled,
+        `${err.message}，本地数据已保存，稍后将自动重试`);
       return result;
     } finally {
       this.running = false;
@@ -969,7 +1065,7 @@ export class SyncService {
       return false;
     }
     // 已持有 polling 标记，走内部入口（公开 sync 会被互斥检查挡回 busy）
-    const r: SyncResult = await this.syncInternal(false);
+    const r: SyncResult = await this.syncInternal(false, false);
     return r.ok;
   }
 
