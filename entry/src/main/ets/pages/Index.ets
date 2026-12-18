@@ -12,7 +12,8 @@ import { AddRecordContent } from './AddRecordPage';
 import { StatsContent } from './StatsPage';
 import { SettingsContent } from './SettingsPage';
 import { CategoryAdminContent } from './CategoryAdminPage';
-import { SyncService } from '../common/SyncService';
+import { SyncService, SyncProgress } from '../common/SyncService';
+import { SyncProgressCard } from '../components/SyncProgressCard';
 import { CategoryStore } from '../common/CategoryStore';
 import { GlassDialogGhost, GlassGhost, GlassIcon, GlassPrimary } from '../styles/GlassButton';
 
@@ -194,10 +195,27 @@ struct Index {
   private pickerDialogOpen: boolean = false;
   /** 延时滚动代次令牌：新滚动/切 Tab/页面隐藏时递增，旧定时器到期直接作废 */
   private scrollGen: number = 0;
-  // 同步状态栏：kind 0=隐藏 1=拉取中 2=成功 3=失败；text 为展示文案
-  @State syncBannerKind: number = 0;
-  @State syncBannerText: string = '';
+  /**
+   * v20 同步进度卡状态（下拉深拉与本地增/删/改后自动同步共用）：
+   * syncStage 0=隐藏 1=连接 2=拉取 3=推送 4=合并 5=完成 6=失败；
+   * syncPercent 为服务里程碑目标值，syncDisplayPercent 为逐帧平滑后的
+   * 显示值（仿 animateCardNumbers，避免进度条跳格）；完成/失败自动收起。
+   */
+  @State syncStage: number = 0;
+  @State syncDisplayPercent: number = 0;
+  @State syncDetail: string = '';
+  @State syncTitle: string = '';
+  @State syncPushed: number = 0;
+  @State syncPulled: number = 0;
+  private syncPercent: number = 0;
   private syncBannerTimer: number = -1;
+  private syncPercentTimer: number = -1;
+  /** 已自动收起的那帧进度 updatedAt：返回页面时不把看过的成功卡再弹一遍 */
+  private syncDismissedAt: number = 0;
+  /** v20 进度监听（注册给 SyncService，aboutToDisappear 注销；保存同一引用） */
+  private syncProgressListener: (p: SyncProgress) => void = (p: SyncProgress): void => {
+    this.applySyncProgress(p);
+  };
   @State isEmpty: boolean = false;
   @State currentTabIndex: number = 0;
   /** 切到设置页时递增，驱动内嵌设置组件刷新同步状态等标签 */
@@ -368,6 +386,9 @@ struct Index {
     };
     SyncService.getInstance().addSyncListener(this.syncListener);
     this.syncListenerRegistered = true;
+    // v20：进度监听与完成监听同生命周期；先注销再注册防重入叠加
+    SyncService.getInstance().removeProgressListener(this.syncProgressListener);
+    SyncService.getInstance().addProgressListener(this.syncProgressListener);
     // 记账弹窗不在这里建控制器：每次打开前重建（见 openAddRecordDialog），
     // 与日期/多选弹窗一致，避免取消后重开残留草稿、分类选项过期。
     this.dateDialogController = new CustomDialogController({
@@ -402,12 +423,19 @@ struct Index {
     this.navRippleIdx = -1;
     this.navRippleScale = 1;
     this.navRippleOpacity = 0;
-    // 同步横幅恢复：成功/失败横幅的自动隐藏定时器在 onPageHide 被清，回来直接收起，
-    // 避免绿色横幅常驻；「拉取中」若已无刷新在跑也是过期状态，一并收起。
-    if (this.syncBannerKind === 2 || this.syncBannerKind === 3 ||
-      (this.syncBannerKind === 1 && !this.refreshInFlight)) {
-      this.syncBannerKind = 0;
-      this.syncBannerText = '';
+    // v20 同步进度卡恢复：编辑/删除在路由页触发的同步，返回时可能还在跑
+    // 或刚结束。读服务快照补显：进行中直接接上；完成/失败仅当 8 秒内
+    // 且没被自动收起过才补显，看过的成功卡不重复弹。已在显示则只重挂
+    // 自动收起定时器（onPageHide 清过）。
+    const lastProgress: SyncProgress | null = SyncService.getInstance().getLastProgress();
+    if (lastProgress !== null && lastProgress.stage >= 1 && lastProgress.stage <= 4) {
+      this.applySyncProgress(lastProgress);
+    } else if (lastProgress !== null && lastProgress.stage >= 5 &&
+      Date.now() - lastProgress.updatedAt < 8000 &&
+      lastProgress.updatedAt > this.syncDismissedAt && this.syncStage === 0) {
+      this.applySyncProgress(lastProgress);
+    } else if (this.syncStage >= 5) {
+      this.armSyncAutoDismiss();
     }
     // 搜索防抖在 onPageHide 被清：输入框有词但未生效时，本次 loadData 会按当前词过滤；
     // 先清掉残留定时器避免它之后再补一刀，并记下待生效标记用于回顶。
@@ -469,6 +497,11 @@ struct Index {
     if (this.syncListenerRegistered) {
       SyncService.getInstance().removeSyncListener(this.syncListener);
       this.syncListenerRegistered = false;
+    }
+    SyncService.getInstance().removeProgressListener(this.syncProgressListener);
+    if (this.syncPercentTimer >= 0) {
+      clearInterval(this.syncPercentTimer);
+      this.syncPercentTimer = -1;
     }
     this.snapAnimToTargets();
     if (this.searchTimer >= 0) {
@@ -1134,21 +1167,91 @@ struct Index {
     }
   }
 
-  /** 显示同步状态栏；autoHideMs>0 时到期自动隐藏（成功/失败用，拉取中常驻直到被覆盖） */
-  private showSyncBanner(kind: number, text: string, autoHideMs: number): void {
+  /**
+   * v20：应用一帧同步进度（下拉/保存/删除/设置页手动同步同一入口）。
+   * 新一轮同步（阶段回到连接且上一帧已完成/失败）时显示值从 0 重新爬，
+   * 同一轮内只前进不后退；完成 3.2 秒、失败 6.5 秒后自动收起。
+   */
+  private applySyncProgress(p: SyncProgress): void {
     if (this.syncBannerTimer >= 0) {
       clearTimeout(this.syncBannerTimer);
       this.syncBannerTimer = -1;
     }
-    this.syncBannerKind = kind;
-    this.syncBannerText = text;
-    if (autoHideMs > 0) {
-      this.syncBannerTimer = setTimeout(() => {
-        this.syncBannerKind = 0;
-        this.syncBannerText = '';
-        this.syncBannerTimer = -1;
-      }, autoHideMs);
+    if (p.stage === 1 && (this.syncStage === 0 || this.syncStage >= 5)) {
+      this.syncDisplayPercent = 0;
     }
+    this.syncStage = p.stage;
+    // 进行中只前进不后退；新一轮连接与失败帧按事件值精确落位
+    // （失败条停在失败处，不被上一轮的 100% 顶满）
+    this.syncPercent = (p.stage === 1 || p.stage === 6) ?
+      p.percent : Math.max(this.syncPercent, p.percent);
+    this.syncDetail = p.detail;
+    this.syncTitle = p.title;
+    this.syncPushed = p.pushed;
+    this.syncPulled = p.pulled;
+    this.animateSyncPercent();
+    if (p.stage >= 5) {
+      this.armSyncAutoDismiss();
+    }
+  }
+
+  /** 完成/失败自动收起；收起时记下该帧时间，返回页面不再重复补显 */
+  private armSyncAutoDismiss(): void {
+    if (this.syncBannerTimer >= 0) {
+      clearTimeout(this.syncBannerTimer);
+      this.syncBannerTimer = -1;
+    }
+    const dismissedAt: number = Date.now();
+    this.syncBannerTimer = setTimeout(() => {
+      this.syncBannerTimer = -1;
+      this.syncStage = 0;
+      this.syncDetail = '';
+      this.syncTitle = '';
+      this.syncPushed = 0;
+      this.syncPulled = 0;
+      this.syncPercent = 0;
+      this.syncDisplayPercent = 0;
+      this.syncDismissedAt = dismissedAt;
+    }, this.syncStage === 5 ? 3200 : 6500);
+  }
+
+  /** 进度显示值逐帧缓动到里程碑目标（easeOut，约 500ms），不跳格 */
+  private animateSyncPercent(): void {
+    if (this.syncPercentTimer >= 0) {
+      clearInterval(this.syncPercentTimer);
+      this.syncPercentTimer = -1;
+    }
+    const target: number = this.syncPercent;
+    const start: number = this.syncDisplayPercent;
+    if (start === target) {
+      return;
+    }
+    const totalSteps: number = 30;
+    let step: number = 0;
+    this.syncPercentTimer = setInterval(() => {
+      step++;
+      const progress: number = Math.min(step / totalSteps, 1);
+      const eased: number = 1 - Math.pow(1 - progress, 3);
+      this.syncDisplayPercent = start + (target - start) * eased;
+      if (step >= totalSteps) {
+        clearInterval(this.syncPercentTimer);
+        this.syncPercentTimer = -1;
+        this.syncDisplayPercent = target;
+      }
+    }, 16);
+  }
+
+  /** v20 失败卡点按重试：与下拉深拉同一入口 quickSync，进度事件驱动卡片 */
+  private retrySyncFromCard(): void {
+    if (SyncService.getInstance().isRunning()) {
+      return;
+    }
+    SyncService.getInstance().quickSync().then(() => {
+      this.dataTick++;
+      this.loadData();
+    }).catch(() => {
+      // 失败已由进度事件呈现，这里只防未捕获的 Promise 拒绝
+    });
   }
 
   /** 下拉刷新：轻拉只刷本地数据；深拉倒计时归零后松手则立即同步服务端（同设置页按钮） */
@@ -1172,39 +1275,33 @@ struct Index {
     try {
       if (deepPull) {
         // 深拉武装松手：与设置页「立即同步」同一入口 quickSync()，语义完全一致。
-        // 先亮「同步中」状态栏（常驻到结果覆盖），再同步服务端。
-        this.showSyncBanner(1, '🔄 同步中…', 0);
+        // v20：进度卡由 SyncService 进度事件驱动（连接→拉取→推送→合并→完成），
+        // 这里不再拼状态栏文案；成功计数/失败原因都在事件里。
         const r = await SyncService.getInstance().quickSync();
         if (r.ok) {
-          // 成功：状态栏报新增/更新/删除（推送+拉取合并口径），4 秒后自动收起；
           // 递增失效版本驱动统计/分类 Tab（同步完成监听也会刷明细，双保险同 v15）
           this.dataTick++;
-          const added: number = r.pushedNew + r.pulledNew;
-          const updated: number = r.pushedUpdated + r.pulledUpdated;
-          const deleted: number = r.pushedDeleted + r.removed;
-          let okText: string = '✅ 同步成功：已是最新，无变更';
-          if (added + updated + deleted > 0) {
-            okText = `✅ 同步成功：新增 ${added} 条，更新 ${updated} 条，删除 ${deleted} 条`;
-          }
-          if (r.conflicts > 0) {
-            okText += `，冲突 ${r.conflicts} 条已保留副本`;
-          }
-          if (r.skipped > 0) {
-            okText += `，跳过 ${r.skipped} 条`;
-          }
-          this.showSyncBanner(2, okText, 4000);
-        } else if (r.message.indexOf('同步进行中') >= 0) {
-          // 已有同步在跑（保存后静默同步/轮询）：不是失败，完成时监听会刷新界面
-          this.showSyncBanner(1, '🔄 同步中…（已有同步在进行，完成后自动刷新）', 4000);
-        } else {
-          this.showSyncBanner(3, `❌ 同步失败：${r.message}`, 6000);
+        } else if (r.busy && this.syncStage === 0) {
+          // 已有同步在跑（保存后同步/轮询）且进度卡没在显示：给一帧提示，
+          // 不是失败；完成时监听会刷新界面。4 秒后按完成态自动收起。
+          this.applySyncProgress({
+            stage: 5, percent: 100, pushed: 0, pulled: 0,
+            detail: '已有同步在进行，完成后自动刷新', title: '同步进行中',
+            updatedAt: Date.now()
+          });
         }
+        // 非 busy 的失败已由进度事件呈现为失败卡（含重试入口）
       }
       // 无论轻拉/深拉，都重新加载本地数据刷新列表
       await this.loadData();
     } catch (e) {
       const err = e as Error;
-      this.showSyncBanner(3, `❌ 同步失败：${err.message}`, 6000);
+      this.applySyncProgress({
+        stage: 6, percent: this.syncPercent, pushed: this.syncPushed,
+        pulled: this.syncPulled,
+        detail: `${err.message}，本地数据已保存，稍后将自动重试`,
+        title: '', updatedAt: Date.now()
+      });
       promptAction.showToast({ message: `同步失败：${err.message}`, duration: 2500 });
       // 同步失败不再重复 loadData：列表保留旧数据即可，成功路径已在 try 里刷过本地数据
     } finally {
@@ -1448,11 +1545,6 @@ struct Index {
               .width('100%')
               .justifyContent(FlexAlign.Center)
               .padding({ bottom: 4 });
-            }
-
-            // 同步状态栏（仅深拉同步时出现：拉取中 / 完成条数 / 失败原因）
-            if (this.syncBannerKind > 0) {
-              this.buildSyncBanner();
             }
 
             // 搜索栏（开启搜索时出现）+ 小计条/匹配条数（仅搜索态）
@@ -1762,28 +1854,30 @@ struct Index {
         }
       })
 
+      // v20 同步进度卡：浮动在顶部（不占列表布局、不引起跳动），
+      // 下拉深拉与本地增/删/改后自动同步共用；任意 Tab 都可见。
+      if (this.syncStage > 0) {
+        Column() {
+          SyncProgressCard({
+            stage: this.syncStage,
+            percent: this.syncDisplayPercent,
+            detail: this.syncDetail,
+            title: this.syncTitle,
+            pushed: this.syncPushed,
+            pulled: this.syncPulled,
+            onRetry: (): void => {
+              this.retrySyncFromCard();
+            }
+          })
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12 })
+        .position({ x: 0, y: 10 })
+      }
+
       // 悬浮胶囊主导航（叠加在 Tabs 之上，参考药丸形毛玻璃风格）
       this.buildFloatingNav()
     }
-  }
-
-  /** 同步状态栏：拉取中蓝 / 成功绿 / 失败红，显示在明细页标题栏下方 */
-  @Builder
-  buildSyncBanner() {
-    Row() {
-      Text(this.syncBannerText)
-        .fontSize(12)
-        .fontColor(this.syncBannerKind === 1 ? $r('app.color.accent_blue') :
-          (this.syncBannerKind === 2 ? $r('app.color.income_green') : $r('app.color.expense_red')))
-        .layoutWeight(1)
-        .maxLines(2)
-        .textOverflow({ overflow: TextOverflow.Ellipsis });
-    }
-    .width('100%')
-    .padding({ left: 16, right: 16, top: 6, bottom: 6 })
-    .backgroundColor($r('app.color.card_background'))
-    .borderRadius(12)
-    .margin({ left: 12, right: 12, bottom: 6 });
   }
 
   /**
