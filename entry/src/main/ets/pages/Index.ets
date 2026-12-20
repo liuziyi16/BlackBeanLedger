@@ -1871,7 +1871,7 @@ struct Index {
           })
         }
         .width('100%')
-        .padding({ left: 12, right: 12 })
+        .padding({ left: 30, right: 30 })
         .position({ x: 0, y: 10 })
       }
 

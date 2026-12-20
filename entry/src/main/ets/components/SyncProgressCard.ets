@@ -1,6 +1,6 @@
 /**
  * v20 同步进度卡（统一入口）：下拉深拉同步与本地新增/编辑/删除后的
- * 自动同步共用同一张浮动玻璃卡，替代 v17 的纯文字状态栏。
+ * 自动同步共用同一张浮动实体卡，替代 v17 的纯文字状态栏。
  *
  * 数据由 Index 从 SyncService 的进度事件转发进来（本组件只负责呈现）：
  *   stage 1=连接 2=拉取 3=推送 4=合并 5=完成 6=失败
@@ -290,11 +290,11 @@ export struct SyncProgressCard {
       .margin({ top: 8 })
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 14, bottom: 12 })
-    .backgroundColor($r('app.color.glass_surface'))
+    .padding({ left: 14, right: 14, top: 13, bottom: 11 })
+    .backgroundColor($r('app.color.card_background'))
     .border({ width: 1, color: $r('app.color.border_soft') })
-    .borderRadius(22)
-    .shadow({ radius: 24, color: $r('app.color.shadow_color'), offsetY: 10 })
+    .borderRadius(20)
+    .shadow({ radius: 28, color: $r('app.color.shadow_color'), offsetY: 12 })
     .opacity(this.entered ? 1 : 0)
     .offset({ y: this.entered ? 0 : -14 })
     .animation({ duration: 320, curve: Curve.EaseOut })
