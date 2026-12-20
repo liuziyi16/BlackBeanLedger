@@ -134,6 +134,14 @@ export struct StatsContent {
   @State rankType: string = 'expense';
   /** v19：当前展开明细排行的分类名（单开；''=全部收起） */
   @State expandedCategory: string = '';
+  /** v21：各分类行头在窗口中的全局 Y（onAreaChange 实测），展开锚定滚动用 */
+  private rankHeaderGlobalY: Map<string, number> = new Map<string, number>();
+  /** v21：统计 Scroll 视口顶在窗口中的全局 Y（onAreaChange 实测） */
+  private statsViewportTop: number = -1;
+  /** v21：展开后等重排完成的锚定定时器 */
+  private anchorTimer: number = -1;
+  /** v21：锚定序号，快速连点时只执行最后一次 */
+  private anchorSeq: number = 0;
   /** v19：当前周期全部记录（切收支类型时内存重算排行，不查库） */
   private periodRecords: Record[] = [];
   /** 当前 categoryStats 实际对应的统计周期（与排行同批写入，避免切周期加载中下钻错配新周期） */
@@ -203,6 +211,11 @@ export struct StatsContent {
       clearTimeout(this.trendDrawTimer);
       this.trendDrawTimer = -1;
     }
+    if (this.anchorTimer >= 0) {
+      clearTimeout(this.anchorTimer);
+      this.anchorTimer = -1;
+    }
+    this.anchorSeq++;
   }
 
   /** 停数字滚动；snap=true 时把显示值落到目标值，避免冻在动画中间值显示错钱 */
@@ -686,6 +699,59 @@ export struct StatsContent {
     }, 50);
   }
 
+  /**
+   * v21：展开/收起分类明细排行（单开）。
+   * 展开时上方已展开项同时收起会让本行上移出视口，旧行为焦点不跟随。
+   * 改为展开后等一帧重排（onAreaChange 回报新位置），再把本行头
+   * 平滑滚动到视口顶部（留 8vp），明细紧随其下完整可见。
+   * 收起自身不滚动，视口保持原地。
+   */
+  private toggleExpandedCategory(name: string): void {
+    if (this.expandedCategory === name) {
+      this.expandedCategory = '';
+      this.anchorSeq++;
+      return;
+    }
+    this.expandedCategory = name;
+    const seq: number = ++this.anchorSeq;
+    if (this.anchorTimer >= 0) {
+      clearTimeout(this.anchorTimer);
+    }
+    // 90ms 等收起+展开重排与 onAreaChange 落定；位置未就绪再补一次
+    this.anchorTimer = setTimeout(() => {
+      this.anchorTimer = -1;
+      if (!this.anchorExpandedToTop(name, seq)) {
+        this.anchorTimer = setTimeout(() => {
+          this.anchorTimer = -1;
+          this.anchorExpandedToTop(name, seq);
+        }, 90);
+      } else {
+        // 滚动动画结束后校正一次：防重排时序误差留下的残余偏移
+        this.anchorTimer = setTimeout(() => {
+          this.anchorTimer = -1;
+          this.anchorExpandedToTop(name, seq);
+        }, 400);
+      }
+    }, 90);
+  }
+
+  /** 把已展开分类行头滚到视口顶部；位置未实测到返回 false 待重试 */
+  private anchorExpandedToTop(name: string, seq: number): boolean {
+    if (seq !== this.anchorSeq || this.expandedCategory !== name) {
+      return true;
+    }
+    const headerY: number | undefined = this.rankHeaderGlobalY.get(name);
+    if (headerY === undefined || this.statsViewportTop < 0) {
+      return false;
+    }
+    const delta: number = headerY - this.statsViewportTop - 8;
+    if (Math.abs(delta) > 4) {
+      const target: number = Math.max(0, this.statsScroller.currentOffset().yOffset + delta);
+      this.statsScroller.scrollTo({ xOffset: 0, yOffset: target, animation: true });
+    }
+    return true;
+  }
+
   /** v6：把“YYYY-MM”平移 delta 个月（处理 1 月↔去年 12 月的跨年边界） */
   private shiftMonthKey(key: string, delta: number): string {
     const parts: string[] = key.split('-');
@@ -960,7 +1026,10 @@ export struct StatsContent {
       }
       .layoutWeight(1)
       .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring);
+      .edgeEffect(EdgeEffect.Spring)
+      .onAreaChange((oldArea: Area, newArea: Area) => {
+        this.statsViewportTop = newArea.globalPosition.y;
+      });
     }
     .width('100%')
     .height('100%')
@@ -1591,12 +1660,15 @@ export struct StatsContent {
             $r('app.color.surface_secondary') : Color.Transparent)
           .margin({ left: 4 })
           .onClick(() => {
-            this.expandedCategory = this.expandedCategory === stat.name ? '' : stat.name;
+            this.toggleExpandedCategory(stat.name);
           });
       }
       .width('100%')
       .padding({ left: 16, right: 12, top: 12, bottom: 12 })
-      .alignItems(VerticalAlign.Center);
+      .alignItems(VerticalAlign.Center)
+      .onAreaChange((oldArea: Area, newArea: Area) => {
+        this.rankHeaderGlobalY.set(stat.name, newArea.globalPosition.y);
+      });
 
       if (this.expandedCategory === stat.name) {
         // 内嵌明细卡：左缩进到分类图标下方，右留 14；名称起点与父分类名称列对齐
