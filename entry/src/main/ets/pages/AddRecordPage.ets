@@ -13,6 +13,7 @@ import { SyncService } from '../common/SyncService';
 import { SyncConfig } from '../common/SyncConfig';
 import { GlassGhost, GlassIcon, GlassPrimary } from '../styles/GlassButton';
 import { SyncProgressHost } from '../components/SyncProgressHost';
+import { accent2Of, accent2SoftOf, accentDeepOf, accentOf, accentSoftOf, fh, fs } from '../styles/AppTheme';
 
 /** 编辑模式路由参数 */
 class EditRecordParams {
@@ -27,6 +28,8 @@ class EditRecordParams {
  */
 @Component
 export struct AddRecordContent {
+  @StorageLink('themeAccent') themeAccent: string = 'aurora';
+  @StorageLink('fontScale') fontScale: number = 1;
   @State currentType: 'expense' | 'income' = 'expense';
   @State amountStr: string = '';
   @State selectedCategory: string = EXPENSE_CATEGORIES[0].name;
@@ -912,18 +915,18 @@ export struct AddRecordContent {
           // 金额：系统输入法
           Column() {
             Text('金额')
-              .fontSize(13)
+              .fontSize(fs(13, this.fontScale))
               .fontColor($r('app.color.text_secondary'))
               .width('100%');
             Row() {
               Text('¥')
-                .fontSize(32)
+                .fontSize(fs(32, this.fontScale))
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.currentType === 'income' ?
                   $r('app.color.income_green') : $r('app.color.expense_red'));
               TextInput({ text: this.amountStr, placeholder: '0.00' })
                 .type(InputType.NUMBER_DECIMAL)
-                .fontSize(44)
+                .fontSize(fs(44, this.fontScale))
                 .fontWeight(FontWeight.Bold)
                 .fontColor($r('app.color.text_primary'))
                 .placeholderColor($r('app.color.text_secondary'))
@@ -950,20 +953,20 @@ export struct AddRecordContent {
           if (this.frequentCategories.length > 0) {
             Column() {
               Text('常用')
-                .fontSize(13)
+                .fontSize(fs(13, this.fontScale))
                 .fontColor($r('app.color.text_secondary'))
                 .width('100%');
               Scroll(this.frequentScroller) {
                 Row() {
                   ForEach(this.frequentCategories, (name: string) => {
                     Text(name)
-                      .fontSize(13)
+                      .fontSize(fs(13, this.fontScale))
                       .fontColor(this.selectedCategory === name ?
                         $r('app.color.text_on_dark') : $r('app.color.text_primary'))
                       .padding({ left: 12, right: 12, top: 6, bottom: 6 })
                       .borderRadius(14)
                       .backgroundColor(this.selectedCategory === name ?
-                        $r('app.color.accent_orange') : $r('app.color.page_background'))
+                        accentOf(this.themeAccent) : $r('app.color.page_background'))
                       .margin({ right: 8 })
                       .onClick(() => {
                         this.userInteracted = true;
@@ -990,14 +993,14 @@ export struct AddRecordContent {
           // 分类：下拉框
           Row() {
             Text('分类')
-              .fontSize(15)
+              .fontSize(fs(15, this.fontScale))
               .fontColor($r('app.color.text_medium'))
               .width(72);
             Select(this.categoryOptions)
               .selected($$this.categorySelectIndex)
               .value($$this.categorySelectValue)
               .fontColor($r('app.color.text_primary'))
-              .font({ size: 15 })
+              .font({ size: fs(15, this.fontScale) })
               .backgroundColor($r('app.color.card_background'))
               .layoutWeight(1)
               .onSelect((index: number) => {
@@ -1020,14 +1023,14 @@ export struct AddRecordContent {
           if (this.isDetailVisible()) {
             Row() {
               Text('明细')
-                .fontSize(15)
+                .fontSize(fs(15, this.fontScale))
                 .fontColor($r('app.color.text_medium'))
                 .width(72);
               Select(this.detailSelectOptions)
                 .selected($$this.detailSelectIndex)
                 .value($$this.detailSelectValue)
                 .fontColor($r('app.color.text_primary'))
-                .font({ size: 15 })
+                .font({ size: fs(15, this.fontScale) })
                 .backgroundColor($r('app.color.card_background'))
                 .layoutWeight(1)
                 .onSelect((index: number) => {
@@ -1048,11 +1051,11 @@ export struct AddRecordContent {
           // 备注
           Row() {
             Text('备注')
-              .fontSize(15)
+              .fontSize(fs(15, this.fontScale))
               .fontColor($r('app.color.text_medium'))
               .width(72);
             TextInput({ placeholder: '备注 (可选)', text: this.note })
-              .fontSize(15)
+              .fontSize(fs(15, this.fontScale))
               .layoutWeight(1)
               .maxLength(50)
               .backgroundColor(Color.Transparent)
@@ -1070,15 +1073,15 @@ export struct AddRecordContent {
           // 日期
           Row() {
             Text('日期')
-              .fontSize(15)
+              .fontSize(fs(15, this.fontScale))
               .fontColor($r('app.color.text_medium'))
               .width(72);
             Blank();
             Text(this.displayDate)
-              .fontSize(15)
+              .fontSize(fs(15, this.fontScale))
               .fontColor($r('app.color.text_primary'));
             Text('›')
-              .fontSize(18)
+              .fontSize(fs(18, this.fontScale))
               .fontColor($r('app.color.text_secondary'))
               .margin({ left: 6 });
           }
@@ -1101,22 +1104,22 @@ export struct AddRecordContent {
       Column() {
         Row() {
           Button('取消')
-            .fontSize(16)
+            .fontSize(fs(16, this.fontScale))
             .fontColor($r('app.color.text_medium'))
             .backgroundColor($r('app.color.surface_secondary'))
             .layoutWeight(1)
-            .height(52)
+            .height(fh(52, this.fontScale))
             .margin({ right: 10 })
             .attributeModifier(new GlassGhost())
             .onClick(() => { this.onCancelTap(); });
 
           Button('保存')
-            .fontSize(16)
+            .fontSize(fs(16, this.fontScale))
             .fontWeight(FontWeight.Medium)
             .fontColor(Color.White)
-            .backgroundColor($r('app.color.accent_orange'))
+            .backgroundColor(accentOf(this.themeAccent))
             .layoutWeight(2)
-            .height(52)
+            .height(fh(52, this.fontScale))
             .attributeModifier(new GlassPrimary())
             .onClick(() => { this.saveRecord(); });
         }
@@ -1139,6 +1142,8 @@ export struct AddRecordContent {
 @Entry
 @Component
 struct AddRecordPage {
+  @StorageLink('themeAccent') themeAccent: string = 'aurora';
+  @StorageLink('fontScale') fontScale: number = 1;
   private editRecord?: Record = undefined;
   private isEdit: boolean = false;
   /** 每次页面显示递增，传给表单组件用来重读选项/常用分类并检查外部改动 */
@@ -1214,26 +1219,26 @@ struct AddRecordPage {
       // 导航栏
       Row() {
         Button() {
-          Text('←').fontSize(22).fontColor($r('app.color.text_primary'));
+          Text('←').fontSize(fs(22, this.fontScale)).fontColor($r('app.color.text_primary'));
         }
         .type(ButtonType.Circle)
         .backgroundColor(Color.Transparent) // v16: 图标按钮去圆底
         .width(40)
-        .height(40)
+        .height(fh(40, this.fontScale))
         .attributeModifier(new GlassIcon())
         .onClick(() => { this.goBack(); });
 
         Text(this.isEdit ? '编辑' : '记一笔')
-          .fontSize(18)
+          .fontSize(fs(18, this.fontScale))
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
           .layoutWeight(1)
           .textAlign(TextAlign.Center);
 
-        Blank().width(40).height(40);
+        Blank().width(40).height(fh(40, this.fontScale));
       }
       .width('100%')
-      .height(60)
+      .height(fh(60, this.fontScale))
       .padding({ left: 8, right: 8 })
       .backgroundColor($r('app.color.card_background'))
       .shadow({ radius: 8, color: $r('app.color.shadow_color'), offsetY: 2 });

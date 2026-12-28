@@ -6,6 +6,7 @@ import { formatAmount as formatAmountText } from '../utils/AmountUtil';
 import { getCategoriesByType, CategoryItem, categoryLabel } from '../constants/CategoryConstants';
 import { GlassIcon } from '../styles/GlassButton';
 import { RADIUS_CARD, RADIUS_CARD_LARGE } from '../styles/DesignTokens';
+import { accent2Of, accent2SoftOf, accentDeepOf, accentOf, accentSoftOf, fh, fs } from '../styles/AppTheme';
 
 /** 统计维度 */
 type StatDimension = 'year' | 'month' | 'day';
@@ -93,6 +94,8 @@ const RING_COLORS: string[] = [
  */
 @Component
 export struct StatsContent {
+  @StorageLink('themeAccent') @Watch('onThemeAccentChanged') themeAccent: string = 'aurora';
+  @StorageLink('fontScale') fontScale: number = 1;
   @State totalExpense: number = 0;
   @State totalIncome: number = 0;
   /** v6：月度趋势（默认近 12 个月，可切 6 个月） */
@@ -183,6 +186,13 @@ export struct StatsContent {
   ];
   /** 点击分类排行项下钻到明细：period=排行实际周期，category=分类全名，type=收支类型 */
   onDrillDown: (period: string, category: string, type: string, detail: string) => void = () => {};
+
+  /** v23：主题色切换即时重算排行颜色并重画环图，不等下次 loadStats */
+  onThemeAccentChanged(): void {
+    this.categoryStats = this.buildCategoryStats(
+      this.periodRecords.filter((r: Record): boolean => r.type === this.rankType), this.rankType);
+    this.drawRingChart();
+  }
 
   aboutToAppear(): void {
     this.initPeriods();
@@ -674,7 +684,7 @@ export struct StatsContent {
     stats.sort((a: CategoryStat, b: CategoryStat) => b.amount - a.amount);
     // 颜色按金额排行顺序分配（金额最大的拿第一个颜色），与环形图绘制顺序一致
     stats.forEach((s: CategoryStat, i: number) => {
-      s.color = RING_COLORS[i % RING_COLORS.length];
+      s.color = i === 0 ? accentOf(this.themeAccent) : (i === 1 ? accent2Of(this.themeAccent) : RING_COLORS[i % RING_COLORS.length]);
     });
     return stats;
   }
@@ -1019,7 +1029,7 @@ export struct StatsContent {
           this.buildCategoryRanking();
 
           // 底部留白，避免悬浮导航条（约 62vp）遮盖分类排行榜末项
-          Blank().height(88);
+          Blank().height(fh(88, this.fontScale));
         }
         .width('100%')
         // v15 area4 L1 / area5 M12A：加载中把旧周期数据置灰，不冒充新周期
@@ -1045,11 +1055,11 @@ export struct StatsContent {
       Row() {
         ForEach(this.dimOptions, (item: DimOption) => {
           Text(item.label)
-            .fontSize(13)
+            .fontSize(fs(13, this.fontScale))
             .fontWeight(this.dimension === item.key ? FontWeight.Bold : FontWeight.Normal)
             .fontColor(this.dimension === item.key ? Color.White : $r('app.color.text_secondary'))
             .backgroundColor(this.dimension === item.key ?
-              $r('app.color.accent_orange') : Color.Transparent)
+              accentOf(this.themeAccent) : Color.Transparent)
             .textAlign(TextAlign.Center)
             .borderRadius(15)
             .padding({ top: 8, bottom: 8 })
@@ -1070,12 +1080,12 @@ export struct StatsContent {
           Select(this.yearLabels.map((label: string): SelectOption => ({ value: label })))
             .selected($$this.yearSelectedIndex)
             .value($$this.yearValue)
-            .font({ size: 14 })
+            .font({ size: fs(14, this.fontScale) })
             .fontColor($r('app.color.text_primary'))
             .backgroundColor($r('app.color.card_background'))
             .borderRadius(12)
             .layoutWeight(1)
-            .height(38)
+            .height(fh(38, this.fontScale))
             .onSelect((index: number) => { this.onYearSelected(index); });
         }
 
@@ -1083,12 +1093,12 @@ export struct StatsContent {
           Select(this.monthLabels.map((label: string): SelectOption => ({ value: label })))
             .selected($$this.monthSelectedIndex)
             .value($$this.monthValue)
-            .font({ size: 14 })
+            .font({ size: fs(14, this.fontScale) })
             .fontColor($r('app.color.text_primary'))
             .backgroundColor($r('app.color.card_background'))
             .borderRadius(12)
             .layoutWeight(1)
-            .height(38)
+            .height(fh(38, this.fontScale))
             .margin({ left: 8 })
             .onSelect((index: number) => { this.onMonthSelected(index); });
         }
@@ -1097,12 +1107,12 @@ export struct StatsContent {
           Select(this.dayLabels.map((label: string): SelectOption => ({ value: label })))
             .selected($$this.daySelectedIndex)
             .value($$this.dayValue)
-            .font({ size: 14 })
+            .font({ size: fs(14, this.fontScale) })
             .fontColor($r('app.color.text_primary'))
             .backgroundColor($r('app.color.card_background'))
             .borderRadius(12)
             .layoutWeight(1)
-            .height(38)
+            .height(fh(38, this.fontScale))
             .margin({ left: 8 })
             .onSelect((index: number) => { this.onDaySelected(index); });
         }
@@ -1125,25 +1135,25 @@ export struct StatsContent {
         .borderRadius(RADIUS_CARD_LARGE)
         .linearGradient({
           direction: GradientDirection.RightBottom,
-          colors: [[$r('app.color.dark_card_gradient_start'), 0], [$r('app.color.dark_card_background'), 0.6], ['#12121F', 1]]
+          colors: [[accentDeepOf(this.themeAccent), 0], [$r('app.color.dark_card_background'), 0.6], ['#12121F', 1]]
         });
 
       Row()
         .width(140)
         .height(140)
         .borderRadius(70)
-        .backgroundColor($r('app.color.hero_glow_violet'))
+        .backgroundColor(accent2Of(this.themeAccent))
         .opacity(0.32)
         .position({ x: 240, y: -70 });
 
       Row() {
         Column() {
           Text('总支出')
-            .fontSize(12)
+            .fontSize(fs(12, this.fontScale))
             .fontColor($r('app.color.text_on_dark_secondary'))
             .margin({ bottom: 4 });
           Text(this.maskedAmount(this.displayExpense))
-            .fontSize(24)
+            .fontSize(fs(24, this.fontScale))
             .minFontSize(14)
             .maxFontSize(24)
             .maxLines(1)
@@ -1153,15 +1163,15 @@ export struct StatsContent {
         .alignItems(HorizontalAlign.Center)
         .layoutWeight(1);
 
-        Divider().vertical(true).height(40).color($r('app.color.divider_on_dark'));
+        Divider().vertical(true).height(fh(40, this.fontScale)).color($r('app.color.divider_on_dark'));
 
         Column() {
           Text('总收入')
-            .fontSize(12)
+            .fontSize(fs(12, this.fontScale))
             .fontColor($r('app.color.text_on_dark_secondary'))
             .margin({ bottom: 4 });
           Text(this.maskedAmount(this.displayIncome))
-            .fontSize(24)
+            .fontSize(fs(24, this.fontScale))
             .minFontSize(14)
             .maxFontSize(24)
             .maxLines(1)
@@ -1171,15 +1181,15 @@ export struct StatsContent {
         .alignItems(HorizontalAlign.Center)
         .layoutWeight(1);
 
-        Divider().vertical(true).height(40).color($r('app.color.divider_on_dark'));
+        Divider().vertical(true).height(fh(40, this.fontScale)).color($r('app.color.divider_on_dark'));
 
         Column() {
           Text('结余')
-            .fontSize(12)
+            .fontSize(fs(12, this.fontScale))
             .fontColor($r('app.color.text_on_dark_secondary'))
             .margin({ bottom: 4 });
           Text(this.maskedAmount(this.displayIncome - this.displayExpense))
-            .fontSize(24)
+            .fontSize(fs(24, this.fontScale))
             .minFontSize(14)
             .maxFontSize(24)
             .maxLines(1)
@@ -1213,60 +1223,60 @@ export struct StatsContent {
         // 环比
         Column() {
           Text('环比')
-            .fontSize(11)
+            .fontSize(fs(11, this.fontScale))
             .fontColor($r('app.color.text_secondary'))
             .margin({ bottom: 2 });
           Text(this.comparison.hasMomExpense ? this.formatPct(this.comparison.momExpense) : '—')
-            .fontSize(16)
+            .fontSize(fs(16, this.fontScale))
             .fontWeight(FontWeight.Bold)
             .fontColor(!this.comparison.hasMomExpense ? $r('app.color.text_secondary') :
               (this.comparison.momExpense > 0 ? $r('app.color.expense_red') : $r('app.color.income_green')));
           Text(this.comparison.hasMomIncome ? `收入 ${this.formatPct(this.comparison.momIncome)}` : '收入 —')
-            .fontSize(11)
+            .fontSize(fs(11, this.fontScale))
             .fontColor($r('app.color.text_secondary'))
             .margin({ top: 2 });
         }
         .alignItems(HorizontalAlign.Center)
         .layoutWeight(1);
 
-        Divider().vertical(true).height(36).color($r('app.color.divider'));
+        Divider().vertical(true).height(fh(36, this.fontScale)).color($r('app.color.divider'));
 
         // 同比
         Column() {
           Text('同比')
-            .fontSize(11)
+            .fontSize(fs(11, this.fontScale))
             .fontColor($r('app.color.text_secondary'))
             .margin({ bottom: 2 });
           Text(this.comparison.hasYoyExpense ? this.formatPct(this.comparison.yoyExpense) : '—')
-            .fontSize(16)
+            .fontSize(fs(16, this.fontScale))
             .fontWeight(FontWeight.Bold)
             .fontColor(!this.comparison.hasYoyExpense ? $r('app.color.text_secondary') :
               (this.comparison.yoyExpense > 0 ? $r('app.color.expense_red') : $r('app.color.income_green')));
           Text(this.comparison.hasYoyIncome ? `收入 ${this.formatPct(this.comparison.yoyIncome)}` : '收入 —')
-            .fontSize(11)
+            .fontSize(fs(11, this.fontScale))
             .fontColor($r('app.color.text_secondary'))
             .margin({ top: 2 });
         }
         .alignItems(HorizontalAlign.Center)
         .layoutWeight(1);
 
-        Divider().vertical(true).height(36).color($r('app.color.divider'));
+        Divider().vertical(true).height(fh(36, this.fontScale)).color($r('app.color.divider'));
 
         // 日均支出
         Column() {
           Text('日均支出')
-            .fontSize(11)
+            .fontSize(fs(11, this.fontScale))
             .fontColor($r('app.color.text_secondary'))
             .margin({ bottom: 2 });
           Text(this.maskedAmount(this.comparison.dailyAvgExpense))
-            .fontSize(16)
+            .fontSize(fs(16, this.fontScale))
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_primary'))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis });
           Text(this.comparison.isCurrentMonth ?
             `本月已过 ${this.comparison.daysElapsed} 天` : `共 ${this.comparison.daysInMonth} 天`)
-            .fontSize(11)
+            .fontSize(fs(11, this.fontScale))
             .fontColor($r('app.color.text_secondary'))
             .margin({ top: 2 });
         }
@@ -1279,10 +1289,10 @@ export struct StatsContent {
       if (this.comparison.isCurrentMonth) {
         Row() {
           Text('按当前速度，月底预计支出 ')
-            .fontSize(12)
+            .fontSize(fs(12, this.fontScale))
             .fontColor($r('app.color.text_secondary'));
           Text(this.maskedAmount(this.comparison.forecastExpense))
-            .fontSize(12)
+            .fontSize(fs(12, this.fontScale))
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_primary'));
         }
@@ -1311,12 +1321,12 @@ export struct StatsContent {
       Row() {
         Column() {
           Text('收支趋势')
-            .fontSize(16)
+            .fontSize(fs(16, this.fontScale))
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_primary'));
           // v15 area5 L4：趋势恒锚定近 N 个月截至本月，不随所选周期走，标明口径防误读
           Text(`近${this.trendWindow}个月 · 截至本月`)
-            .fontSize(11)
+            .fontSize(fs(11, this.fontScale))
             .fontColor($r('app.color.text_secondary'))
             .margin({ top: 2 });
         }
@@ -1326,21 +1336,21 @@ export struct StatsContent {
 
         // 6 / 12 个月切换
         Text('近6个月')
-          .fontSize(12)
+          .fontSize(fs(12, this.fontScale))
           .fontWeight(this.trendWindow === 6 ? FontWeight.Bold : FontWeight.Normal)
           .fontColor(this.trendWindow === 6 ? Color.White : $r('app.color.text_secondary'))
           .backgroundColor(this.trendWindow === 6 ?
-            $r('app.color.accent_orange') : $r('app.color.surface_secondary'))
+            accentOf(this.themeAccent) : $r('app.color.surface_secondary'))
           .borderRadius(14)
           .padding({ left: 12, right: 12, top: 6, bottom: 6 })
           .margin({ right: 6 })
           .onClick(() => { this.switchTrendWindow(6); });
         Text('近12个月')
-          .fontSize(12)
+          .fontSize(fs(12, this.fontScale))
           .fontWeight(this.trendWindow === 12 ? FontWeight.Bold : FontWeight.Normal)
           .fontColor(this.trendWindow === 12 ? Color.White : $r('app.color.text_secondary'))
           .backgroundColor(this.trendWindow === 12 ?
-            $r('app.color.accent_orange') : $r('app.color.surface_secondary'))
+            accentOf(this.themeAccent) : $r('app.color.surface_secondary'))
           .borderRadius(14)
           .padding({ left: 12, right: 12, top: 6, bottom: 6 })
           .onClick(() => { this.switchTrendWindow(12); });
@@ -1355,7 +1365,7 @@ export struct StatsContent {
           .borderRadius(4)
           .backgroundColor('#E5484D');
         Text('支出')
-          .fontSize(11)
+          .fontSize(fs(11, this.fontScale))
           .fontColor($r('app.color.text_secondary'))
           .margin({ left: 4, right: 12 });
         Row()
@@ -1364,14 +1374,14 @@ export struct StatsContent {
           .borderRadius(4)
           .backgroundColor('#22A06B');
         Text('收入')
-          .fontSize(11)
+          .fontSize(fs(11, this.fontScale))
           .fontColor($r('app.color.text_secondary'))
           .margin({ left: 4 });
 
         Blank();
 
         Text(this.trendMax > 0 ? (this.hideAmount ? '最高 ¥ ****' : `最高 ¥${this.formatAmount(this.trendMax)}`) : '')
-          .fontSize(11)
+          .fontSize(fs(11, this.fontScale))
           .fontColor($r('app.color.text_secondary'));
       }
       .width('100%')
@@ -1380,10 +1390,10 @@ export struct StatsContent {
       if (this.trendMax <= 0) {
         Column() {
           Text('📊')
-            .fontSize(48)
+            .fontSize(fs(48, this.fontScale))
             .margin({ bottom: 8 });
           Text(this.isLoading ? '加载中…' : '暂无趋势数据')
-            .fontSize(14)
+            .fontSize(fs(14, this.fontScale))
             .fontColor($r('app.color.text_secondary'));
         }
         .width('100%')
@@ -1402,9 +1412,9 @@ export struct StatsContent {
         Row() {
           ForEach(this.trendPoints, (p: MonthTrendPoint) => {
             Text(p.label)
-              .fontSize(10)
+              .fontSize(fs(10, this.fontScale))
               .fontWeight(p.isCurrent ? FontWeight.Bold : FontWeight.Normal)
-              .fontColor(p.isCurrent ? $r('app.color.accent_orange') : $r('app.color.text_secondary'))
+              .fontColor(p.isCurrent ? accentOf(this.themeAccent) : $r('app.color.text_secondary'))
               .layoutWeight(1)
               .textAlign(TextAlign.Center);
           }, (p: MonthTrendPoint) => p.key + (p.isCurrent ? '|current' : ''));
@@ -1429,7 +1439,7 @@ export struct StatsContent {
   buildRingArea() {
     Column() {
       Text(this.periodTitle + (this.rankType === 'income' ? ' 收入分布' : ' 支出分布'))
-        .fontSize(16)
+        .fontSize(fs(16, this.fontScale))
         .fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.text_primary'))
         .margin({ top: 12, bottom: 8 });
@@ -1437,10 +1447,10 @@ export struct StatsContent {
       if (this.categoryStats.length === 0) {
         Column() {
           Text('📊')
-            .fontSize(48)
+            .fontSize(fs(48, this.fontScale))
             .margin({ bottom: 8 });
           Text(this.isLoading ? '加载中…' : (this.rankType === 'income' ? '该周期暂无收入记录' : '该周期暂无支出记录'))
-            .fontSize(14)
+            .fontSize(fs(14, this.fontScale))
             .fontColor($r('app.color.text_secondary'));
         }
         .width('100%')
@@ -1460,10 +1470,10 @@ export struct StatsContent {
 
           Column() {
             Text(this.rankType === 'income' ? '总收入' : '总支出')
-              .fontSize(12)
+              .fontSize(fs(12, this.fontScale))
               .fontColor($r('app.color.text_secondary'));
             Text(this.maskedAmount(this.rankType === 'income' ? this.totalIncome : this.totalExpense))
-              .fontSize(20)
+              .fontSize(fs(20, this.fontScale))
               .fontWeight(FontWeight.Bold)
               .fontColor($r('app.color.text_primary'))
               .maxLines(1)
@@ -1497,7 +1507,7 @@ export struct StatsContent {
         // 标题 + 支出/收入分段切换
         Row() {
           Text(this.rankType === 'income' ? '收入分类排行' : '支出分类排行')
-            .fontSize(16)
+            .fontSize(fs(16, this.fontScale))
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_primary'));
 
@@ -1505,16 +1515,16 @@ export struct StatsContent {
 
           Row() {
             Text('支出')
-              .fontSize(13)
+              .fontSize(fs(13, this.fontScale))
               .fontWeight(this.rankType === 'expense' ? FontWeight.Bold : FontWeight.Normal)
               .fontColor(this.rankType === 'expense' ? Color.White : $r('app.color.text_secondary'))
               .backgroundColor(this.rankType === 'expense' ?
-                $r('app.color.accent_orange') : Color.Transparent)
+                accentOf(this.themeAccent) : Color.Transparent)
               .borderRadius(15)
               .padding({ left: 13, right: 13, top: 6, bottom: 6 })
               .onClick(() => { this.switchRankType('expense'); });
             Text('收入')
-              .fontSize(13)
+              .fontSize(fs(13, this.fontScale))
               .fontWeight(this.rankType === 'income' ? FontWeight.Bold : FontWeight.Normal)
               .fontColor(this.rankType === 'income' ? Color.White : $r('app.color.text_secondary'))
               .backgroundColor(this.rankType === 'income' ?
@@ -1533,7 +1543,7 @@ export struct StatsContent {
 
         // 操作提示
         Text('点分类看全部记录 · 点 ▾ 展开明细排行 · 点明细行下钻')
-          .fontSize(11)
+          .fontSize(fs(11, this.fontScale))
           .fontColor($r('app.color.text_secondary'))
           .padding({ left: 16, right: 14 })
           .margin({ top: 3, bottom: 8 });
@@ -1550,7 +1560,7 @@ export struct StatsContent {
           if (this.categoryStats.length === 0) {
             Text(this.isLoading ? '加载中…' :
               (this.rankType === 'income' ? '该周期暂无收入' : '暂无数据'))
-              .fontSize(14)
+              .fontSize(fs(14, this.fontScale))
               .fontColor($r('app.color.text_secondary'))
               .width('100%')
               .padding({ top: 34, bottom: 36 })
@@ -1578,10 +1588,10 @@ export struct StatsContent {
         Row() {
           // 名次徽章：固定 22 宽，保证各行名称列起点一致
           Text(`${index + 1}`)
-            .fontSize(12)
+            .fontSize(fs(12, this.fontScale))
             .fontWeight(FontWeight.Bold)
-            .fontColor(index < 3 ? $r('app.color.category_text_selected') : $r('app.color.text_secondary'))
-            .backgroundColor(index < 3 ? $r('app.color.category_bg_selected') : $r('app.color.surface_secondary'))
+            .fontColor(index < 3 ? accentOf(this.themeAccent) : $r('app.color.text_secondary'))
+            .backgroundColor(index < 3 ? accentSoftOf(this.themeAccent) : $r('app.color.surface_secondary'))
             .borderRadius(8)
             .width(22)
             .height(22)
@@ -1589,7 +1599,7 @@ export struct StatsContent {
 
           // 分类图标固定 26 宽：不同 emoji 宽度不再把名称列挤歪
           Text(stat.icon)
-            .fontSize(18)
+            .fontSize(fs(18, this.fontScale))
             .width(26)
             .textAlign(TextAlign.Center)
             .margin({ left: 8, right: 8 });
@@ -1597,7 +1607,7 @@ export struct StatsContent {
           Column() {
             Row() {
               Text(categoryLabel(stat.name))
-                .fontSize(15)
+                .fontSize(fs(15, this.fontScale))
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('app.color.text_primary'))
                 .maxLines(1)
@@ -1605,7 +1615,7 @@ export struct StatsContent {
                 .layoutWeight(1);
 
               Text(this.hideAmount ? '¥ ****' : '¥' + stat.amount.toFixed(2))
-                .fontSize(14)
+                .fontSize(fs(14, this.fontScale))
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('app.color.text_primary'))
                 .margin({ left: 8 });
@@ -1628,11 +1638,11 @@ export struct StatsContent {
             // 占比居左、明细数居右：两端固定，不随文字长度漂移
             Row() {
               Text(stat.percent.toFixed(1) + '%')
-                .fontSize(11)
+                .fontSize(fs(11, this.fontScale))
                 .fontColor($r('app.color.text_secondary'));
               Blank();
               Text(stat.details.length + ' 个明细')
-                .fontSize(11)
+                .fontSize(fs(11, this.fontScale))
                 .fontColor($r('app.color.text_secondary'));
             }
             .width('100%')
@@ -1650,11 +1660,11 @@ export struct StatsContent {
 
         // 展开/收起明细排行（与下钻手势分离，独立触控区）
         Text(this.expandedCategory === stat.name ? '▴' : '▾')
-          .fontSize(16)
+          .fontSize(fs(16, this.fontScale))
           .fontColor(this.expandedCategory === stat.name ?
-            $r('app.color.accent_orange') : $r('app.color.text_secondary'))
+            accentOf(this.themeAccent) : $r('app.color.text_secondary'))
           .width(32)
-          .height(36)
+          .height(fh(36, this.fontScale))
           .textAlign(TextAlign.Center)
           .borderRadius(12)
           .backgroundColor(this.expandedCategory === stat.name ?
@@ -1711,16 +1721,16 @@ export struct StatsContent {
       Row() {
         // 名次列固定 14
         Text(`${dIndex + 1}`)
-          .fontSize(11)
+          .fontSize(fs(11, this.fontScale))
           .fontWeight(FontWeight.Bold)
-          .fontColor(dIndex < 3 ? $r('app.color.accent_orange') : $r('app.color.text_secondary'))
+          .fontColor(dIndex < 3 ? accentOf(this.themeAccent) : $r('app.color.text_secondary'))
           .width(14)
           .textAlign(TextAlign.Center);
 
         // 名称列（弹性省略）+ 笔数小字
         Row() {
           Text(d.name.length > 0 ? d.name : '未填明细')
-            .fontSize(13)
+            .fontSize(fs(13, this.fontScale))
             .fontColor(d.name.length > 0 ?
               $r('app.color.text_primary') : $r('app.color.text_secondary'))
             .maxLines(1)
@@ -1728,7 +1738,7 @@ export struct StatsContent {
             .layoutWeight(1);
 
           Text(`${d.count}笔`)
-            .fontSize(10)
+            .fontSize(fs(10, this.fontScale))
             .fontColor($r('app.color.text_light'))
             .margin({ left: 4 });
         }
@@ -1738,7 +1748,7 @@ export struct StatsContent {
 
         // 占比列固定 48，右对齐：所有明细行的百分比落同一条竖线
         Text(d.percent.toFixed(1) + '%')
-          .fontSize(11)
+          .fontSize(fs(11, this.fontScale))
           .fontColor($r('app.color.text_secondary'))
           .width(48)
           .textAlign(TextAlign.End)
@@ -1746,7 +1756,7 @@ export struct StatsContent {
 
         // 金额列固定 80，右对齐：所有明细行的金额落同一条竖线
         Text(this.hideAmount ? '¥ ****' : '¥' + d.amount.toFixed(2))
-          .fontSize(13)
+          .fontSize(fs(13, this.fontScale))
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_primary'))
           .width(80)
@@ -1803,6 +1813,8 @@ export struct StatsContent {
 @Entry
 @Component
 struct StatsPage {
+  @StorageLink('themeAccent') themeAccent: string = 'aurora';
+  @StorageLink('fontScale') fontScale: number = 1;
   /** 已离开/正在退页：返回连点不二次 router.back() 弹掉下一层 */
   private leftPage: boolean = false;
 
@@ -1827,25 +1839,25 @@ struct StatsPage {
       // 导航栏
       Row() {
         Button() {
-          Text('←').fontSize(22).fontColor($r('app.color.text_primary'));
+          Text('←').fontSize(fs(22, this.fontScale)).fontColor($r('app.color.text_primary'));
         }
         .type(ButtonType.Circle)
         .backgroundColor(Color.Transparent) // v16: 图标按钮去圆底
-        .width(40).height(40)
+        .width(40).height(fh(40, this.fontScale))
         .attributeModifier(new GlassIcon())
         .onClick(() => { this.goBack(); });
 
         Text('统计')
-          .fontSize(18)
+          .fontSize(fs(18, this.fontScale))
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
           .layoutWeight(1)
           .textAlign(TextAlign.Center);
 
-        Blank().width(40).height(40);
+        Blank().width(40).height(fh(40, this.fontScale));
       }
       .width('100%')
-      .height(60)
+      .height(fh(60, this.fontScale))
       .padding({ left: 8, right: 8 })
       .backgroundColor($r('app.color.card_background'))
       .shadow({ radius: 8, color: $r('app.color.shadow_color'), offsetY: 2 });

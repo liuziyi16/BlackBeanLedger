@@ -15,6 +15,7 @@ export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     // 初始化偏好设置：主题和预算共用同一存储文件，需分别 init
     ThemePreferences.getInstance().init(this.context).then(() => {
+      ThemePreferences.getInstance().publishAppearance();
       const mode: string = ThemePreferences.getInstance().getColorModeSync();
       try {
         const appCtx: common.ApplicationContext = this.context.getApplicationContext();

@@ -8,6 +8,7 @@ import { ServerSelector, ProbeResult } from '../common/ServerSelector';
 import { GlassGhost, GlassPrimary } from '../styles/GlassButton';
 import { BTN_DISABLED_OPACITY } from '../styles/DesignTokens';
 import { SyncProgressHost } from '../components/SyncProgressHost';
+import { accent2Of, accent2SoftOf, accentDeepOf, accentOf, accentSoftOf, fh, fs } from '../styles/AppTheme';
 
 /**
  * 数据同步设置页
@@ -17,6 +18,8 @@ import { SyncProgressHost } from '../components/SyncProgressHost';
 @Entry
 @Component
 struct SyncSettingsPage {
+  @StorageLink('themeAccent') themeAccent: string = 'aurora';
+  @StorageLink('fontScale') fontScale: number = 1;
   /** 渲染用的服务器列表：只随「增删 / 切换 / 局域网标记变化」整体替换 */
   @State servers: ServerEntry[] = [];
   /** 探活结果（元素带 uid，展示时按 uid 查找，不按下标对位） */
@@ -591,12 +594,12 @@ struct SyncSettingsPage {
     Column({ space: 10 }) {
       Row() {
         Text(this.indexOfUid(uid) >= 0 ? `服务器 ${this.indexOfUid(uid) + 1}` : '服务器')
-          .fontSize(14)
+          .fontSize(fs(14, this.fontScale))
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_primary'));
         if (this.isLanOf(uid)) {
           Text('局域网')
-            .fontSize(10)
+            .fontSize(fs(10, this.fontScale))
             .fontColor($r('app.color.text_on_dark'))
             .backgroundColor($r('app.color.lan_badge_bg'))
             .borderRadius(4)
@@ -606,18 +609,18 @@ struct SyncSettingsPage {
         Blank();
         if (this.isActiveUid(uid)) {
           Text('使用中')
-            .fontSize(11)
-            .fontColor($r('app.color.accent_orange'))
+            .fontSize(fs(11, this.fontScale))
+            .fontColor(accentOf(this.themeAccent))
             .padding({ left: 8, right: 8, top: 6, bottom: 6 });
         } else {
           Text('设为当前')
-            .fontSize(11)
+            .fontSize(fs(11, this.fontScale))
             .fontColor($r('app.color.text_secondary'))
             .padding({ left: 8, right: 8, top: 6, bottom: 6 })
             .onClick(() => { this.onSelectServer(uid); });
         }
         Text('删除')
-          .fontSize(11)
+          .fontSize(fs(11, this.fontScale))
           .fontColor($r('app.color.expense_red'))
           .padding({ left: 8, right: 4, top: 6, bottom: 6 })
           .margin({ left: 4 })
@@ -627,37 +630,37 @@ struct SyncSettingsPage {
 
       TextInput({ text: this.textValue(uid, 'url'), placeholder: 'https://192.168.1.10:3000 或域名' })
         .type(InputType.Normal)
-        .fontSize(14)
-        .height(42)
+        .fontSize(fs(14, this.fontScale))
+        .height(fh(42, this.fontScale))
         .enabled(!this.busy && !this.probing)
         .onChange((v: string) => { this.onFieldChange(uid, 'url', v); })
         .onBlur(() => { this.onUrlBlur(uid); });
 
       TextInput({ text: this.textValue(uid, 'key'), placeholder: 'API Key' })
         .type(InputType.Password)
-        .fontSize(14)
-        .height(42)
+        .fontSize(fs(14, this.fontScale))
+        .height(fh(42, this.fontScale))
         .enabled(!this.busy && !this.probing)
         .onChange((v: string) => { this.onFieldChange(uid, 'key', v); })
         .onBlur(() => { if (this.draftDirty) { this.saveConfig(); } });
 
       TextInput({ text: this.textValue(uid, 'alias'), placeholder: '备注名（可选，如「家里」）' })
         .type(InputType.Normal)
-        .fontSize(14)
-        .height(42)
+        .fontSize(fs(14, this.fontScale))
+        .height(fh(42, this.fontScale))
         .enabled(!this.busy && !this.probing)
         .onChange((v: string) => { this.onFieldChange(uid, 'alias', v); })
         .onBlur(() => { if (this.draftDirty) { this.saveConfig(); } });
 
       Row() {
         Text('探活：' + this.probeLabel(uid))
-          .fontSize(12)
+          .fontSize(fs(12, this.fontScale))
           .fontColor(this.probeOk(uid)
             ? $r('app.color.income_green') : $r('app.color.text_secondary'));
         Blank();
         Text('测试这台')
-          .fontSize(12)
-          .fontColor($r('app.color.accent_orange'))
+          .fontSize(fs(12, this.fontScale))
+          .fontColor(accentOf(this.themeAccent))
           .padding({ left: 8, right: 4, top: 6, bottom: 6 })
           .onClick(() => { this.onProbeOne(uid); });
       }
@@ -674,24 +677,24 @@ struct SyncSettingsPage {
       // 顶部栏
       Row() {
         Text('←')
-          .fontSize(22)
+          .fontSize(fs(22, this.fontScale))
           .fontColor($r('app.color.text_primary'))
           .width(40)
-          .height(40)
+          .height(fh(40, this.fontScale))
           .textAlign(TextAlign.Center)
           .onClick(() => { this.goBack(); });
 
         Text('数据同步')
-          .fontSize(18)
+          .fontSize(fs(18, this.fontScale))
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
           .layoutWeight(1)
           .textAlign(TextAlign.Center);
 
-        Blank().width(40).height(40);
+        Blank().width(40).height(fh(40, this.fontScale));
       }
       .width('100%')
-      .height(56)
+      .height(fh(56, this.fontScale))
       .padding({ left: 8, right: 8 })
       .backgroundColor($r('app.color.card_background'));
 
@@ -700,11 +703,11 @@ struct SyncSettingsPage {
           // 说明
           Column({ space: 6 }) {
             Text('多服务器 · 自动选路')
-              .fontSize(14)
+              .fontSize(fs(14, this.fontScale))
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.text_primary'));
             Text('可添加多台服务器。局域网地址自动识别、优先使用；\n定时探活测延迟，快的优先，故障时自动切换。')
-              .fontSize(12)
+              .fontSize(fs(12, this.fontScale))
               .fontColor($r('app.color.text_secondary'))
               .lineHeight(18);
           }
@@ -722,11 +725,11 @@ struct SyncSettingsPage {
           // 添加服务器
           Row() {
             Text('＋ 添加服务器')
-              .fontSize(14)
-              .fontColor($r('app.color.accent_orange'));
+              .fontSize(fs(14, this.fontScale))
+              .fontColor(accentOf(this.themeAccent));
           }
           .width('100%')
-          .height(44)
+          .height(fh(44, this.fontScale))
           .justifyContent(FlexAlign.Center)
           .backgroundColor($r('app.color.card_background'))
           .borderRadius(12)
@@ -738,7 +741,7 @@ struct SyncSettingsPage {
           Column() {
             Row() {
               Text('自动同步')
-                .fontSize(16)
+                .fontSize(fs(16, this.fontScale))
                 .fontColor($r('app.color.text_primary'));
               Blank();
               Toggle({ type: ToggleType.Switch, isOn: this.autoSync })
@@ -752,21 +755,21 @@ struct SyncSettingsPage {
                 });
             }
             .width('100%')
-            .height(52);
+            .height(fh(52, this.fontScale));
 
             Divider().strokeWidth(0.5).color($r('app.color.divider'));
 
             Row() {
               Text('待同步')
-                .fontSize(16)
+                .fontSize(fs(16, this.fontScale))
                 .fontColor($r('app.color.text_primary'));
               Blank();
               Text(this.dirtyCount > 0 ? `${this.dirtyCount} 条` : '无')
-                .fontSize(14)
-                .fontColor(this.dirtyCount > 0 ? $r('app.color.accent_orange') : $r('app.color.text_secondary'));
+                .fontSize(fs(14, this.fontScale))
+                .fontColor(this.dirtyCount > 0 ? accentOf(this.themeAccent) : $r('app.color.text_secondary'));
             }
             .width('100%')
-            .height(52);
+            .height(fh(52, this.fontScale));
           }
           .width('100%')
           .padding({ left: 16, right: 16 })
@@ -776,12 +779,12 @@ struct SyncSettingsPage {
           // 状态
           Column({ space: 4 }) {
             Text('上次同步')
-              .fontSize(14)
+              .fontSize(fs(14, this.fontScale))
               .fontColor($r('app.color.text_secondary'))
               .width('100%')
               .textAlign(TextAlign.Start);
             Text(this.statusText)
-              .fontSize(13)
+              .fontSize(fs(13, this.fontScale))
               .fontColor($r('app.color.text_primary'))
               .width('100%')
               .textAlign(TextAlign.Start);
@@ -794,10 +797,10 @@ struct SyncSettingsPage {
           // 按钮
           Row({ space: 12 }) {
             Button(this.probing ? '探活中…' : '重新探活')
-              .fontSize(15)
+              .fontSize(fs(15, this.fontScale))
               .fontWeight(FontWeight.Medium)
               .layoutWeight(1)
-              .height(48)
+              .height(fh(48, this.fontScale))
               .backgroundColor($r('app.color.surface_secondary'))
               .fontColor($r('app.color.text_primary'))
               .enabled(!this.probing && !this.busy)
@@ -806,11 +809,11 @@ struct SyncSettingsPage {
               .onClick(() => { this.onProbeAll(); });
 
             Button(this.busy ? '处理中…' : '立即同步')
-              .fontSize(15)
+              .fontSize(fs(15, this.fontScale))
               .fontWeight(FontWeight.Medium)
               .layoutWeight(1)
-              .height(48)
-              .backgroundColor($r('app.color.accent_orange'))
+              .height(fh(48, this.fontScale))
+              .backgroundColor(accentOf(this.themeAccent))
               .fontColor(Color.White)
               .enabled(!this.busy && !this.probing)
               .attributeModifier(new GlassPrimary())
@@ -821,7 +824,7 @@ struct SyncSettingsPage {
           .margin({ top: 4 });
 
           Text('提示：地址填旁路服务域名（不带 /add 后缀），Key 填服务端 API Key。\n局域网地址（192.168/10/172.16-31）会自动识别并优先使用。')
-            .fontSize(11)
+            .fontSize(fs(11, this.fontScale))
             .fontColor($r('app.color.text_secondary'))
             .lineHeight(17)
             .width('100%')

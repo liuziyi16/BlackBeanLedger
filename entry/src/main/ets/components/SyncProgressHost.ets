@@ -1,5 +1,6 @@
 import { SyncService, SyncProgress } from '../common/SyncService';
 import { SyncProgressCard } from './SyncProgressCard';
+import { accent2Of, accent2SoftOf, accentDeepOf, accentOf, accentSoftOf, fh, fs } from '../styles/AppTheme';
 
 /**
  * v22 同步浮动条宿主（路由页用）：同步设置 / 记录详情 / 独立记账页
@@ -11,6 +12,8 @@ import { SyncProgressCard } from './SyncProgressCard';
  */
 @Component
 export struct SyncProgressHost {
+  @StorageLink('themeAccent') themeAccent: string = 'aurora';
+  @StorageLink('fontScale') fontScale: number = 1;
   @State stage: number = 0;
   @State displayPercent: number = 0;
   @State detail: string = '';

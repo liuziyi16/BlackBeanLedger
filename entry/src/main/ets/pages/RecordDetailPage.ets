@@ -10,6 +10,7 @@ import { SyncConfig } from '../common/SyncConfig';
 import { SyncService } from '../common/SyncService';
 import { BTN_DISABLED_OPACITY } from '../styles/DesignTokens';
 import { SyncProgressHost } from '../components/SyncProgressHost';
+import { accent2Of, accent2SoftOf, accentDeepOf, accentOf, accentSoftOf, fh, fs } from '../styles/AppTheme';
 
 /** 详情页路由参数 */
 class DetailParams {
@@ -22,6 +23,8 @@ class DetailParams {
 @Entry
 @Component
 struct RecordDetailPage {
+  @StorageLink('themeAccent') themeAccent: string = 'aurora';
+  @StorageLink('fontScale') fontScale: number = 1;
   @State record: Record | null = null;
   /** 重读进行中：期间禁用编辑/删除，避免带走旧快照覆盖新修改（area3 H5/area5 H5） */
   @State loading: boolean = false;
@@ -262,32 +265,32 @@ struct RecordDetailPage {
       // 导航栏
       Row() {
         Button() {
-          Text('←').fontSize(22).fontColor($r('app.color.text_primary'));
+          Text('←').fontSize(fs(22, this.fontScale)).fontColor($r('app.color.text_primary'));
         }
         .type(ButtonType.Circle)
         .backgroundColor(Color.Transparent) // v16: 图标按钮去圆底
         .width(40)
-        .height(40)
+        .height(fh(40, this.fontScale))
         .attributeModifier(new GlassIcon())
         .onClick(() => { this.goBack(); });
 
         Text('明细详情')
-          .fontSize(18)
+          .fontSize(fs(18, this.fontScale))
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
           .layoutWeight(1)
           .textAlign(TextAlign.Center);
 
-        Blank().width(40).height(40);
+        Blank().width(40).height(fh(40, this.fontScale));
       }
       .width('100%')
-      .height(56)
+      .height(fh(56, this.fontScale))
       .padding({ left: 8, right: 8 })
       .backgroundColor($r('app.color.card_background'));
 
       if (this.loading) {
         Text('刷新中…')
-          .fontSize(12)
+          .fontSize(fs(12, this.fontScale))
           .fontColor($r('app.color.text_secondary'))
           .width('100%')
           .textAlign(TextAlign.Center)
@@ -312,10 +315,10 @@ struct RecordDetailPage {
         Row() {
           Stack() {
             Text(getCategoryIcon(this.record!.category, this.record!.type))
-              .fontSize(36);
+              .fontSize(fs(36, this.fontScale));
           }
           .width(64)
-          .height(64)
+          .height(fh(64, this.fontScale))
           .borderRadius(32)
           .backgroundColor(this.record!.type === 'expense' ?
             $r('app.color.category_bg_expense') :
@@ -324,11 +327,11 @@ struct RecordDetailPage {
 
           Column() {
             Text(categoryLabel(this.record!.category))
-              .fontSize(20)
+              .fontSize(fs(20, this.fontScale))
               .fontWeight(FontWeight.Bold)
               .fontColor($r('app.color.text_primary'));
             Text(this.record!.type === 'expense' ? '支出' : '收入')
-              .fontSize(13)
+              .fontSize(fs(13, this.fontScale))
               .fontColor($r('app.color.text_secondary'))
               .margin({ top: 4 });
           }
@@ -341,7 +344,7 @@ struct RecordDetailPage {
         // 金额
         Text(this.hideAmount ? '¥ ****' :
           `${this.record!.type === 'expense' ? '-' : '+'}¥${this.record!.amount.toFixed(2)}`)
-          .fontSize(44)
+          .fontSize(fs(44, this.fontScale))
           .fontWeight(FontWeight.Bold)
           .fontColor(this.record!.type === 'expense' ?
             $r('app.color.expense_red') :
@@ -378,11 +381,11 @@ struct RecordDetailPage {
       // 底部操作按钮
       Row() {
         Button('编辑')
-          .fontSize(16)
+          .fontSize(fs(16, this.fontScale))
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_primary'))
           .layoutWeight(1)
-          .height(52)
+          .height(fh(52, this.fontScale))
           .backgroundColor($r('app.color.surface_secondary'))
           .margin({ right: 6 })
           .enabled(!this.loading && !this.busy)
@@ -391,11 +394,11 @@ struct RecordDetailPage {
           .onClick(() => { this.onEdit(); });
 
         Button('删除')
-          .fontSize(16)
+          .fontSize(fs(16, this.fontScale))
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.expense_red'))
           .layoutWeight(1)
-          .height(52)
+          .height(fh(52, this.fontScale))
           .backgroundColor($r('app.color.category_bg_expense'))
           .margin({ left: 6 })
           .enabled(!this.loading && !this.busy)
@@ -447,12 +450,12 @@ struct RecordDetailPage {
   buildInfoRow(key: string) {
     Row() {
       Text(this.infoLabel(key))
-        .fontSize(14)
+        .fontSize(fs(14, this.fontScale))
         .fontColor($r('app.color.text_secondary'))
         .width(60);
 
       Text(this.infoValue(key))
-        .fontSize(14)
+        .fontSize(fs(14, this.fontScale))
         .fontColor($r('app.color.text_primary'))
         .layoutWeight(1);
     }

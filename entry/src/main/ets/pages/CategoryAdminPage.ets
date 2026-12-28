@@ -9,6 +9,7 @@ import { SyncService } from '../common/SyncService';
 import { TabSwitcher } from '../components/TabSwitcher';
 import { GlassDanger, GlassDialogDanger, GlassDialogGhost, GlassDialogPrimary, GlassGhost, GlassIcon, GlassPrimary } from '../styles/GlassButton';
 import { CATEGORY_CARD_GAP, CATEGORY_CARD_MARGIN_H, DETAIL_CARD_HEIGHT, DETAIL_CARD_RADIUS, PROJECT_CARD_HEIGHT, RADIUS_CARD, SHADOW_CARD_OFFSET_Y, SHADOW_CARD_RADIUS } from '../styles/DesignTokens';
+import { accent2Of, accent2SoftOf, accentDeepOf, accentOf, accentSoftOf, fh, fs } from '../styles/AppTheme';
 
 /** 服务端色值只认 #rrggbb，其它一律退回主题色（NocoDB 里可能配了非法值） */
 function isHexColor(c: string): boolean {
@@ -42,6 +43,8 @@ enum AdminFormMode {
  */
 @CustomDialog
 struct AdminFormDialog {
+  @StorageLink('themeAccent') themeAccent: string = 'aurora';
+  @StorageLink('fontScale') fontScale: number = 1;
   controller: CustomDialogController;
   mode: AdminFormMode = AdminFormMode.CreateProject;
   initialName: string = '';
@@ -130,7 +133,7 @@ struct AdminFormDialog {
   flagChip(label: string) {
     Row() {
       Text(label)
-        .fontSize(14)
+        .fontSize(fs(14, this.fontScale))
         .fontColor(this.pickedFlag === label ? $r('app.color.text_on_dark') : $r('app.color.text_medium'))
     }
     .padding({ left: 22, right: 22, top: 9, bottom: 9 })
@@ -151,7 +154,7 @@ struct AdminFormDialog {
   build() {
     Column() {
       Text(this.title())
-        .fontSize(17)
+        .fontSize(fs(17, this.fontScale))
         .fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.text_primary'))
         .width('100%')
@@ -160,11 +163,11 @@ struct AdminFormDialog {
 
       // 名称
       Text(this.isProjectMode() ? '项目名称' : '明细名称')
-        .fontSize(13)
+        .fontSize(fs(13, this.fontScale))
         .fontColor($r('app.color.text_secondary'))
         .width('100%');
       TextInput({ placeholder: '最多 12 个字', text: this.nameInput })
-        .fontSize(16)
+        .fontSize(fs(16, this.fontScale))
         .fontColor($r('app.color.text_primary'))
         .placeholderColor($r('app.color.text_secondary'))
         .maxLength(12)
@@ -180,7 +183,7 @@ struct AdminFormDialog {
       // 收支（项目）
       if (this.isProjectMode()) {
         Text('收支')
-          .fontSize(13)
+          .fontSize(fs(13, this.fontScale))
           .fontColor($r('app.color.text_secondary'))
           .width('100%');
         Row() {
@@ -194,7 +197,7 @@ struct AdminFormDialog {
       // 所属项目（明细，必选）
       if (!this.isProjectMode()) {
         Text('所属项目（必选）')
-          .fontSize(13)
+          .fontSize(fs(13, this.fontScale))
           .fontColor($r('app.color.text_secondary'))
           .width('100%');
         Select(this.projectOptions)
@@ -202,7 +205,7 @@ struct AdminFormDialog {
           .selected(this.projectIndex)
           .value(this.pickedProject.length > 0 ? this.pickedProject : '请选择项目（必选）')
           .fontColor(this.pickedProject.length > 0 ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
-          .font({ size: 15 })
+          .font({ size: fs(15, this.fontScale) })
           .width('100%')
           .backgroundColor($r('app.color.page_background'))
           .margin({ top: 6, bottom: 16 })
@@ -220,7 +223,7 @@ struct AdminFormDialog {
       Row() {
         if (this.isEdit() && this.onDelete !== undefined) {
           Text('删除')
-            .fontSize(15)
+            .fontSize(fs(15, this.fontScale))
             .fontColor($r('app.color.expense_red'))
             .padding({ left: 12, right: 12, top: 10, bottom: 10 })
             .onClick(() => {
@@ -233,11 +236,11 @@ struct AdminFormDialog {
         }
         Blank();
         Button('取消')
-          .fontSize(15)
+          .fontSize(fs(15, this.fontScale))
           .fontColor($r('app.color.text_medium'))
           .backgroundColor($r('app.color.surface_secondary'))
           .layoutWeight(1)
-          .height(48)
+          .height(fh(48, this.fontScale))
           .margin({ right: 12 })
           .attributeModifier(new GlassDialogGhost())
           .onClick(() => {
@@ -254,21 +257,21 @@ struct AdminFormDialog {
                 .height(18)
                 .color(Color.White);
               Text('保存中')
-                .fontSize(15)
+                .fontSize(fs(15, this.fontScale))
                 .fontColor($r('app.color.text_on_dark'))
                 .margin({ left: 6 });
             }
           } else {
             Text('保存')
-              .fontSize(15)
+              .fontSize(fs(15, this.fontScale))
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.text_on_dark'));
           }
         }
           .fontColor($r('app.color.text_on_dark'))
-          .backgroundColor($r('app.color.accent_orange'))
+          .backgroundColor(accentOf(this.themeAccent))
           .layoutWeight(1)
-          .height(48)
+          .height(fh(48, this.fontScale))
           .attributeModifier(new GlassDialogPrimary())
           .onClick(() => {
             if (this.submitting) {
@@ -290,6 +293,8 @@ struct AdminFormDialog {
 /** 删除确认弹窗（级联删除 / 明细在用都走这个） */
 @CustomDialog
 struct AdminConfirmDialog {
+  @StorageLink('themeAccent') themeAccent: string = 'aurora';
+  @StorageLink('fontScale') fontScale: number = 1;
   controller: CustomDialogController;
   title: string = '';
   message: string = '';
@@ -301,7 +306,7 @@ struct AdminConfirmDialog {
   build() {
     Column() {
       Text(this.title)
-        .fontSize(17)
+        .fontSize(fs(17, this.fontScale))
         .fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.text_primary'))
         .width('100%')
@@ -309,7 +314,7 @@ struct AdminConfirmDialog {
         .margin({ bottom: 12 });
 
       Text(this.message)
-        .fontSize(14)
+        .fontSize(fs(14, this.fontScale))
         .fontColor($r('app.color.text_medium'))
         .width('100%')
         .textAlign(TextAlign.Center)
@@ -318,10 +323,10 @@ struct AdminConfirmDialog {
 
       Row() {
         Button('取消')
-          .fontSize(15)
+          .fontSize(fs(15, this.fontScale))
           .fontColor($r('app.color.text_medium'))
           .backgroundColor($r('app.color.surface_secondary'))
-          .height(48)
+          .height(fh(48, this.fontScale))
           .layoutWeight(1)
           .margin({ right: 10 })
           .attributeModifier(new GlassDialogGhost())
@@ -330,10 +335,10 @@ struct AdminConfirmDialog {
             this.controller.close();
           });
         Button(this.okText)
-          .fontSize(15)
+          .fontSize(fs(15, this.fontScale))
           .fontColor($r('app.color.expense_red'))
           .backgroundColor($r('app.color.category_bg_expense'))
-          .height(48)
+          .height(fh(48, this.fontScale))
           .layoutWeight(1)
           .attributeModifier(new GlassDialogDanger())
           .onClick(() => {
@@ -359,6 +364,8 @@ struct AdminConfirmDialog {
  */
 @Component
 export struct CategoryAdminContent {
+  @StorageLink('themeAccent') themeAccent: string = 'aurora';
+  @StorageLink('fontScale') fontScale: number = 1;
   /**
    * v15 跨文件契约（Index 传入）：当前 Tab 下标 / 数据版本 tick /
    * 分类数据变更回调。切到分类 Tab（activeTab 变 2）或 tick 变化时
@@ -1435,7 +1442,7 @@ export struct CategoryAdminContent {
       Row() {
         this.tagIconView();
         Text('分类维护')
-          .fontSize(18)
+          .fontSize(fs(18, this.fontScale))
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
           .margin({ left: 8 });
@@ -1445,12 +1452,12 @@ export struct CategoryAdminContent {
 
       Row() {
         Text('＋ 项目')
-          .fontSize(13)
-          .fontColor($r('app.color.accent_orange'));
+          .fontSize(fs(13, this.fontScale))
+          .fontColor(accentOf(this.themeAccent));
       }
       .padding({ left: 14, right: 14, top: 10, bottom: 10 })
       .borderRadius(18)
-      .backgroundColor($r('app.color.category_bg_selected'))
+      .backgroundColor(accentSoftOf(this.themeAccent))
       .margin({ right: 8 })
       .onClick(() => {
         this.newProject();
@@ -1462,14 +1469,14 @@ export struct CategoryAdminContent {
       .type(ButtonType.Circle)
       .backgroundColor(Color.Transparent) // v16: 图标按钮去圆底
       .width(40)
-      .height(40)
+      .height(fh(40, this.fontScale))
       .attributeModifier(new GlassIcon())
       .onClick(() => {
         this.loadTree(true);
       });
     }
     .width('100%')
-    .height(66)
+    .height(fh(66, this.fontScale))
     .padding({ left: 16, right: 12 })
     .alignItems(VerticalAlign.Center);
   }
@@ -1479,10 +1486,10 @@ export struct CategoryAdminContent {
     Column() {
       LoadingProgress()
         .width(36)
-        .height(36)
-        .color($r('app.color.accent_orange'));
+        .height(fh(36, this.fontScale))
+        .color(accentOf(this.themeAccent));
       Text('加载中…')
-        .fontSize(13)
+        .fontSize(fs(13, this.fontScale))
         .fontColor($r('app.color.text_secondary'))
         .margin({ top: 10 });
     }
@@ -1494,17 +1501,17 @@ export struct CategoryAdminContent {
   @Builder
   buildError() {
     Column() {
-      Text('⚠️').fontSize(38);
+      Text('⚠️').fontSize(fs(38, this.fontScale));
       Text(this.errorMsg)
-        .fontSize(14)
+        .fontSize(fs(14, this.fontScale))
         .fontColor($r('app.color.text_secondary'))
         .textAlign(TextAlign.Center)
         .margin({ top: 12, left: 32, right: 32 });
       Button('重试')
-        .fontSize(15)
-        .fontColor($r('app.color.accent_orange'))
+        .fontSize(fs(15, this.fontScale))
+        .fontColor(accentOf(this.themeAccent))
         .backgroundColor($r('app.color.surface_secondary'))
-        .height(48)
+        .height(fh(48, this.fontScale))
         .padding({ left: 20, right: 20 })
         .margin({ top: 16 })
         .attributeModifier(new GlassGhost())
@@ -1520,13 +1527,13 @@ export struct CategoryAdminContent {
   @Builder
   buildEmpty() {
     Column() {
-      Text('🗂').fontSize(40);
+      Text('🗂').fontSize(fs(40, this.fontScale));
       Text(this.currentType === 'income' ? '还没有收入项目' : '还没有支出项目')
-        .fontSize(14)
+        .fontSize(fs(14, this.fontScale))
         .fontColor($r('app.color.text_secondary'))
         .margin({ top: 10 });
       Text('点右上角「＋ 项目」添加')
-        .fontSize(12)
+        .fontSize(fs(12, this.fontScale))
         .fontColor($r('app.color.text_light'))
         .margin({ top: 6 });
     }
@@ -1541,19 +1548,19 @@ export struct CategoryAdminContent {
     Stack({ alignContent: Alignment.Center }) {
       Row()
         .width(34)
-        .height(34)
+        .height(fh(34, this.fontScale))
         .borderRadius(9)
         .backgroundColor(enabled ? $r('app.color.page_background') : Color.Transparent);
       Path()
         .commands(up ? 'M 10 21 L 17 12 L 24 21' : 'M 10 13 L 17 22 L 24 13')
-        .stroke(enabled ? $r('app.color.accent_orange') : $r('app.color.text_light'))
+        .stroke(enabled ? accentOf(this.themeAccent) : $r('app.color.text_light'))
         .strokeWidth(2.4)
         .strokeLineCap(LineCapStyle.Round)
         .strokeLineJoin(LineJoinStyle.Round)
         .fill(Color.Transparent);
     }
     .width(34)
-    .height(34)
+    .height(fh(34, this.fontScale))
     .opacity(enabled ? 1 : 0.45)
   }
 
@@ -1563,7 +1570,7 @@ export struct CategoryAdminContent {
     Column() {
       if (p.details.length === 0) {
         Text('暂无明细')
-          .fontSize(12)
+          .fontSize(fs(12, this.fontScale))
           .fontColor($r('app.color.text_light'))
           .padding({ top: 8, bottom: 8 });
       }
@@ -1571,7 +1578,7 @@ export struct CategoryAdminContent {
         Row() {
           // 明细名（带颜色 chip），点击编辑
           Text(d.name)
-            .fontSize(13)
+            .fontSize(fs(13, this.fontScale))
             .fontColor(this.textOn(d.color.length > 0 ? d.color : p.color))
             .padding({ left: 10, right: 10, top: 5, bottom: 5 })
             .borderRadius(8)
@@ -1585,23 +1592,23 @@ export struct CategoryAdminContent {
 
           // 上移 / 下移（第一行禁上移、末行禁下移，禁用态保留位置）
           Stack() { this.sortChevron(true, index > 0); }
-            .width(40).height(40)
+            .width(40).height(fh(40, this.fontScale))
             .margin({ right: 2 })
             .onClick(() => { if (index > 0) { this.moveDetail(p, d, -1); } });
           Stack() { this.sortChevron(false, index < p.details.length - 1); }
-            .width(40).height(40)
+            .width(40).height(fh(40, this.fontScale))
             .margin({ right: 2 })
             .onClick(() => { if (index < p.details.length - 1) { this.moveDetail(p, d, 1); } });
 
           Stack() { this.editIconView(); }
-            .width(40).height(40)
+            .width(40).height(fh(40, this.fontScale))
             .onClick(() => { this.editDetail(d, p); });
           Stack() { this.deleteIconView(); }
-            .width(40).height(40)
+            .width(40).height(fh(40, this.fontScale))
             .onClick(() => { this.askDeleteDetail(d, p); });
         }
         .width('100%')
-        .height(DETAIL_CARD_HEIGHT)
+        .height(fh(DETAIL_CARD_HEIGHT, this.fontScale))
         .alignItems(VerticalAlign.Center)
         .padding({ left: 12, right: 4 })
         .backgroundColor($r('app.color.surface_secondary'))
@@ -1612,11 +1619,11 @@ export struct CategoryAdminContent {
 
       // 添加明细
       Text('＋ 添加明细')
-        .fontSize(12)
-        .fontColor($r('app.color.accent_orange'))
+        .fontSize(fs(12, this.fontScale))
+        .fontColor(accentOf(this.themeAccent))
         .padding({ left: 12, right: 12, top: 8, bottom: 8 })
         .borderRadius(18)
-        .backgroundColor($r('app.color.category_bg_selected'))
+        .backgroundColor(accentSoftOf(this.themeAccent))
         .margin({ top: 6 })
         .onClick(() => {
           this.newDetailOf(p.name);
@@ -1632,20 +1639,20 @@ export struct CategoryAdminContent {
       Row() {
         Row() {
           Text(p.name)
-            .fontSize(15)
+            .fontSize(fs(15, this.fontScale))
             .fontWeight(FontWeight.Medium)
             .fontColor(this.textOn(p.color))
             .padding({ left: 10, right: 10, top: 4, bottom: 4 })
             .borderRadius(8)
             .backgroundColor(this.bgOf(p.color, $r('app.color.page_background')));
           Text(`${p.details.length} 个明细`)
-            .fontSize(12)
+            .fontSize(fs(12, this.fontScale))
             .fontColor($r('app.color.text_secondary'))
             .margin({ left: 8 });
           Blank();
         }
         .layoutWeight(1)
-        .height(40)
+        .height(fh(40, this.fontScale))
         .alignItems(VerticalAlign.Center)
         .onClick(() => {
           this.expandedId = this.expandedId === p.id ? 0 : p.id;
@@ -1653,7 +1660,7 @@ export struct CategoryAdminContent {
 
         // 项目上移 / 下移排序（禁用态保留位置）
         Stack() { this.sortChevron(true, this.filteredProjects().findIndex((one: AdminProject): boolean => one.id === p.id) > 0); }
-          .width(40).height(40)
+          .width(40).height(fh(40, this.fontScale))
           .margin({ right: 2 })
           .onClick(() => {
             if (this.filteredProjects().findIndex((one: AdminProject): boolean => one.id === p.id) > 0) {
@@ -1661,7 +1668,7 @@ export struct CategoryAdminContent {
             }
           });
         Stack() { this.sortChevron(false, this.filteredProjects().findIndex((one: AdminProject): boolean => one.id === p.id) < this.filteredProjects().length - 1); }
-          .width(40).height(40)
+          .width(40).height(fh(40, this.fontScale))
           .margin({ right: 2 })
           .onClick(() => {
             if (this.filteredProjects().findIndex((one: AdminProject): boolean => one.id === p.id) < this.filteredProjects().length - 1) {
@@ -1670,18 +1677,18 @@ export struct CategoryAdminContent {
           });
 
         Stack() { this.editIconView(); }
-          .width(40).height(40)
+          .width(40).height(fh(40, this.fontScale))
           .onClick(() => {
             this.editProject(p);
           });
         Stack() { this.deleteIconView(); }
-          .width(40).height(40)
+          .width(40).height(fh(40, this.fontScale))
           .onClick(() => {
             this.askDeleteProject(p);
           });
       }
       .width('100%')
-      .height(PROJECT_CARD_HEIGHT)
+      .height(fh(PROJECT_CARD_HEIGHT, this.fontScale))
       .alignItems(VerticalAlign.Center);
 
       if (this.expandedId === p.id) {
@@ -1721,11 +1728,11 @@ export struct CategoryAdminContent {
 
         Row() {
           Text(`${this.filteredProjects().length} 个项目 · ${this.detailTotal()} 个明细`)
-            .fontSize(12)
+            .fontSize(fs(12, this.fontScale))
             .fontColor($r('app.color.text_secondary'));
           Blank();
           Text('点项目展开 · 在项目里加明细')
-            .fontSize(11)
+            .fontSize(fs(11, this.fontScale))
             .fontColor($r('app.color.text_light'));
         }
         .width('100%')

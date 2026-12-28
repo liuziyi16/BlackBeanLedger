@@ -2,6 +2,7 @@ import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { promptAction, router } from '@kit.ArkUI';
 import { ThemePreferences } from '../utils/ThemePreferences';
 import { GlassIcon } from '../styles/GlassButton';
+import { accent2Of, accent2SoftOf, accentDeepOf, accentOf, accentSoftOf, fh, fs } from '../styles/AppTheme';
 
 /** 模式选项 */
 class ModeOption {
@@ -16,6 +17,8 @@ class ModeOption {
 @Entry
 @Component
 struct DarkModePage {
+  @StorageLink('themeAccent') themeAccent: string = 'aurora';
+  @StorageLink('fontScale') fontScale: number = 1;
   @State selectedMode: string = 'system';
   /** putColorMode 进行中：连点不同选项时串行化，避免乱序完成导致选中态与实际模式不一致（area5 L8） */
   @State applying: boolean = false;
@@ -96,25 +99,25 @@ struct DarkModePage {
       // 导航栏
       Row() {
         Button() {
-          Text('←').fontSize(22).fontColor($r('app.color.text_primary'));
+          Text('←').fontSize(fs(22, this.fontScale)).fontColor($r('app.color.text_primary'));
         }
         .type(ButtonType.Circle)
         .backgroundColor(Color.Transparent) // v16: 图标按钮去圆底
-        .width(40).height(40)
+        .width(40).height(fh(40, this.fontScale))
         .attributeModifier(new GlassIcon())
         .onClick(() => { this.goBack(); });
 
         Text('深色模式')
-          .fontSize(18)
+          .fontSize(fs(18, this.fontScale))
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
           .layoutWeight(1)
           .textAlign(TextAlign.Center);
 
-        Blank().width(40).height(40);
+        Blank().width(40).height(fh(40, this.fontScale));
       }
       .width('100%')
-      .height(56)
+      .height(fh(56, this.fontScale))
       .padding({ left: 8, right: 8 })
       .backgroundColor($r('app.color.card_background'));
 
@@ -125,12 +128,12 @@ struct DarkModePage {
             Row() {
               Column() {
                 Text(option.label)
-                  .fontSize(16)
+                  .fontSize(fs(16, this.fontScale))
                   .fontWeight(FontWeight.Medium)
                   .fontColor($r('app.color.text_primary'));
 
                 Text(option.desc)
-                  .fontSize(12)
+                  .fontSize(fs(12, this.fontScale))
                   .fontColor($r('app.color.text_secondary'))
                   .margin({ top: 4 });
               }
@@ -139,8 +142,8 @@ struct DarkModePage {
 
               // 选中标记
               Text(this.selectedMode === option.mode ? '✓' : '')
-                .fontSize(20)
-                .fontColor($r('app.color.accent_blue'))
+                .fontSize(fs(20, this.fontScale))
+                .fontColor(accent2Of(this.themeAccent))
                 .margin({ left: 12 });
             }
             .width('100%')
