@@ -2127,7 +2127,7 @@ struct Index {
   }
 
   /** 导航图标颜色：选中橙色，未选中浅灰。直接读 @State 保证切页签时实时刷新。 */
-  private navColor(idx: number): Resource {
+  private navColor(idx: number): ResourceColor {
     return idx === this.currentTabIndex ?
       accentOf(this.themeAccent) : $r('app.color.text_light');
   }
