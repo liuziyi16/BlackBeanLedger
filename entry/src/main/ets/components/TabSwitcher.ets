@@ -1,3 +1,4 @@
+import { accent2Of, accent2SoftOf, accentDeepOf, accentOf, accentSoftOf, fh, fs } from '../styles/AppTheme';
 /**
  * 支出 / 收入 Tab 切换器 —— 现代分段胶囊（segmented pill）
  *
@@ -7,6 +8,8 @@
  */
 @Component
 export struct TabSwitcher {
+  @StorageLink('themeAccent') themeAccent: string = 'aurora';
+  @StorageLink('fontScale') fontScale: number = 1;
   @Prop currentType: 'expense' | 'income' = 'expense';
   onChange?: (type: 'expense' | 'income') => void;
   /** NocoDB「收支」选项配的颜色（#rrggbb）；空串表示没配，用主题色兜底 */
@@ -39,7 +42,7 @@ export struct TabSwitcher {
   /** 选中态背景：服务端配色优先，否则用主题色兜底 */
   private selectedBg(type: 'expense' | 'income'): ResourceColor {
     if (type === 'expense') {
-      return this.expenseColor.length > 0 ? this.expenseColor : $r('app.color.accent_orange');
+      return this.expenseColor.length > 0 ? this.expenseColor : accentOf(this.themeAccent);
     }
     return this.incomeColor.length > 0 ? this.incomeColor : $r('app.color.income_green');
   }
@@ -57,7 +60,7 @@ export struct TabSwitcher {
       // 支出 Tab
       Column() {
         Text('支出')
-          .fontSize(16)
+          .fontSize(fs(16, this.fontScale))
           .fontWeight(this.currentType === 'expense' ? FontWeight.Bold : FontWeight.Medium)
           .fontColor(this.currentType === 'expense' ?
             this.selectedTextColor('expense') : $r('app.color.text_secondary'))
@@ -73,7 +76,7 @@ export struct TabSwitcher {
       // 收入 Tab
       Column() {
         Text('收入')
-          .fontSize(16)
+          .fontSize(fs(16, this.fontScale))
           .fontWeight(this.currentType === 'income' ? FontWeight.Bold : FontWeight.Medium)
           .fontColor(this.currentType === 'income' ?
             this.selectedTextColor('income') : $r('app.color.text_secondary'))

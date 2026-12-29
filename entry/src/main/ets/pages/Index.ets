@@ -16,6 +16,7 @@ import { SyncService, SyncProgress } from '../common/SyncService';
 import { SyncProgressCard } from '../components/SyncProgressCard';
 import { CategoryStore } from '../common/CategoryStore';
 import { GlassDialogGhost, GlassGhost, GlassIcon, GlassPrimary } from '../styles/GlassButton';
+import { accent2Of, accent2SoftOf, accentDeepOf, accentOf, accentAlphaOf, accentSoftOf, fh, fs } from '../styles/AppTheme';
 
 /**
  * 「项目·明细」复合标识的分隔符（中点 U+00B7）。
@@ -125,6 +126,8 @@ class RecordGroupDataSource implements IDataSource {
 @Entry
 @Component
 struct Index {
+  @StorageLink('themeAccent') themeAccent: string = 'aurora';
+  @StorageLink('fontScale') fontScale: number = 1;
   @State monthTitle: string = '';
   @State monthlyIncome: number = 0;
   @State monthlyExpense: number = 0;
@@ -1545,16 +1548,16 @@ struct Index {
         Stack({ alignContent: Alignment.Center }) {
           Row()
             .width(34)
-            .height(34)
+            .height(fh(34, this.fontScale))
             .borderRadius(17)
             .backgroundColor(this.pullPhase === 3 ?
-              $r('app.color.category_bg_income') : $r('app.color.accent_violet_soft'));
+              $r('app.color.category_bg_income') : accent2SoftOf(this.themeAccent));
           if (this.pullPhase >= 2) {
             Text(`${this.pullCountdownSec}`)
-              .fontSize(16)
+              .fontSize(fs(16, this.fontScale))
               .fontWeight(FontWeight.Bold)
               .fontColor(this.pullPhase === 3 ?
-                $r('app.color.income_green') : $r('app.color.accent_violet'));
+                $r('app.color.income_green') : accent2Of(this.themeAccent));
           } else {
             Row()
               .width(22)
@@ -1562,8 +1565,8 @@ struct Index {
               .borderRadius(11)
               .linearGradient({
                 direction: GradientDirection.RightBottom,
-                colors: [[$r('app.color.accent_violet'), 0],
-                  [$r('app.color.accent_blue'), 1]]
+                colors: [[accent2Of(this.themeAccent), 0],
+                  [accent2Of(this.themeAccent), 1]]
               });
             Row().width(2).height(8).borderRadius(1)
               .backgroundColor($r('app.color.text_on_dark'))
@@ -1577,19 +1580,19 @@ struct Index {
           }
         }
         .width(38)
-        .height(38)
+        .height(fh(38, this.fontScale))
 
         Column() {
           Text(this.pullPhase === 3 ? '松手同步服务端' :
             (this.pullPhase === 2 ? '保持下拉，正在武装同步' : '下拉同步服务端'))
-            .fontSize(15)
+            .fontSize(fs(15, this.fontScale))
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_primary'))
             .maxLines(1);
           Text(this.pullPhase === 3 ? '松开手指立即与服务端同步' :
             (this.pullPhase === 2 ? `${this.pullCountdownSec} 秒后松手即可同步，推回可取消` :
               '继续下拉并保持 2 秒，松手同步'))
-            .fontSize(12)
+            .fontSize(fs(12, this.fontScale))
             .fontColor($r('app.color.text_secondary'))
             .maxLines(1)
             .margin({ top: 2 });
@@ -1600,7 +1603,7 @@ struct Index {
 
         if (this.pullPhase === 3) {
           Text('松手')
-            .fontSize(12)
+            .fontSize(fs(12, this.fontScale))
             .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.income_green'))
             .padding({ left: 10, right: 10, top: 4, bottom: 4 })
@@ -1626,9 +1629,9 @@ struct Index {
           .linearGradient({
             direction: GradientDirection.RightBottom,
             colors: this.pullPhase === 3 ?
-              [[$r('app.color.income_green'), 0], [$r('app.color.accent_blue'), 1]] :
-              [[$r('app.color.accent_violet'), 0], [$r('app.color.accent_blue'), 0.65],
-                [$r('app.color.accent_orange'), 1]]
+              [[$r('app.color.income_green'), 0], [accent2Of(this.themeAccent), 1]] :
+              [[accent2Of(this.themeAccent), 0], [accent2Of(this.themeAccent), 0.65],
+                [accentOf(this.themeAccent), 1]]
           })
           .animation({ duration: 240, curve: Curve.EaseOut });
       }
@@ -1669,7 +1672,7 @@ struct Index {
               } else {
                 Row() {
                   Text(`共 ${this.resultCount} 条匹配`)
-                    .fontSize(12)
+                    .fontSize(fs(12, this.fontScale))
                     .fontColor($r('app.color.text_secondary'));
                 }
                 .width('100%')
@@ -2031,7 +2034,7 @@ struct Index {
       }
     }
     .width('92%')
-    .height(56)
+    .height(fh(56, this.fontScale))
     .margin({ bottom: 14 })
     .borderRadius(28)
     .backgroundColor('#F217171F')
@@ -2048,14 +2051,14 @@ struct Index {
           .width(38)
           .height(28)
           .borderRadius(14)
-          .backgroundColor(idx === this.currentTabIndex ? '#33FF7A29' : Color.Transparent)
+          .backgroundColor(idx === this.currentTabIndex ? accentAlphaOf(this.themeAccent, '33') : Color.Transparent)
           .animation({ duration: 260, curve: Curve.EaseOut })
         if (this.navRippleIdx === idx) {
           Row()
             .width(26)
             .height(26)
             .borderRadius(13)
-            .backgroundColor('#59FF6F00')
+            .backgroundColor(accentAlphaOf(this.themeAccent, '59'))
             .scale({ x: this.navRippleScale, y: this.navRippleScale })
             .opacity(this.navRippleOpacity)
         }
@@ -2065,10 +2068,10 @@ struct Index {
       .height(28)
       .alignContent(Alignment.Center)
       Text(this.navLabel(idx))
-        .fontSize(11)
+        .fontSize(fs(11, this.fontScale))
         .fontWeight(idx === this.currentTabIndex ? FontWeight.Bold : FontWeight.Normal)
         .fontColor(idx === this.currentTabIndex ?
-          $r('app.color.accent_orange') : $r('app.color.text_light'))
+          accentOf(this.themeAccent) : $r('app.color.text_light'))
         .margin({ top: 2 });
     }
     .layoutWeight(1)
@@ -2086,13 +2089,13 @@ struct Index {
     Column() {
       Button() {
         Text('+')
-          .fontSize(26)
+          .fontSize(fs(26, this.fontScale))
           .fontColor(Color.White)
       }
       .type(ButtonType.Circle)
       .width(46)
-      .height(46)
-      .backgroundColor($r('app.color.accent_orange'))
+      .height(fh(46, this.fontScale))
+      .backgroundColor(accentOf(this.themeAccent))
       .attributeModifier(new GlassPrimary())
       .onClick(() => {
         this.openAddRecordDialog();
@@ -2126,7 +2129,7 @@ struct Index {
   /** 导航图标颜色：选中橙色，未选中浅灰。直接读 @State 保证切页签时实时刷新。 */
   private navColor(idx: number): Resource {
     return idx === this.currentTabIndex ?
-      $r('app.color.accent_orange') : $r('app.color.text_light');
+      accentOf(this.themeAccent) : $r('app.color.text_light');
   }
 
   /**
@@ -2260,7 +2263,7 @@ struct Index {
           this.monthChevronIcon(true)
         }
         .type(ButtonType.Circle)
-        .width(40).height(40)
+        .width(40).height(fh(40, this.fontScale))
         .backgroundColor(Color.Transparent) // v16: 图标按钮去圆底
         .margin({ left: 2, right: 2 })
         .opacity(this.searchMode ? 0.35 : 1)
@@ -2271,7 +2274,7 @@ struct Index {
         // 窄屏时 flexShrink(1) 让月份文字先缩（省略号），‹ › 与右端按钮不被挤掉
         Row() {
           Text(this.monthTitle)
-            .fontSize(16)
+            .fontSize(fs(16, this.fontScale))
             .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.text_primary'))
             .maxLines(1)
@@ -2283,7 +2286,7 @@ struct Index {
           .height(16)
           .margin({ left: 6 });
         }
-        .height(36)
+        .height(fh(36, this.fontScale))
         .alignItems(VerticalAlign.Center)
         .flexShrink(1)
         .margin({ left: 2, right: 2 })
@@ -2296,7 +2299,7 @@ struct Index {
           this.monthChevronIcon(false)
         }
         .type(ButtonType.Circle)
-        .width(40).height(40)
+        .width(40).height(fh(40, this.fontScale))
         .backgroundColor(Color.Transparent) // v16: 图标按钮去圆底
         .margin({ left: 2, right: 2 })
         .opacity(this.searchMode ? 0.35 : 1)
@@ -2308,7 +2311,7 @@ struct Index {
           .layoutWeight(1);
       }
       .layoutWeight(1)
-      .height(40)
+      .height(fh(40, this.fontScale))
       .alignItems(VerticalAlign.Center)
       .justifyContent(FlexAlign.Start);
 
@@ -2317,7 +2320,7 @@ struct Index {
         this.eyeIconView()
       }
       .type(ButtonType.Circle)
-      .width(40).height(40)
+      .width(40).height(fh(40, this.fontScale))
       // v16: 默认透明只留字形；隐藏金额开启时给淡底 + 橙字标明激活态
       .backgroundColor(this.hideAmount ? $r('app.color.surface_secondary') : Color.Transparent)
       .margin({ left: 2, right: 2 })
@@ -2329,7 +2332,7 @@ struct Index {
         this.searchIconView()
       }
       .type(ButtonType.Circle)
-      .width(40).height(40)
+      .width(40).height(fh(40, this.fontScale))
       // v16: 默认透明只留字形；搜索打开时给淡底标明激活态
       .backgroundColor(this.searchMode ? $r('app.color.surface_secondary') : Color.Transparent)
       .margin({ left: 2, right: 2 })
@@ -2346,7 +2349,7 @@ struct Index {
         this.collapseIconView()
       }
       .type(ButtonType.Circle)
-      .width(40).height(40)
+      .width(40).height(fh(40, this.fontScale))
       .backgroundColor(Color.Transparent) // v16: 图标按钮去圆底
       .margin({ left: 2, right: 2 })
       .attributeModifier(new GlassIcon())
@@ -2355,7 +2358,7 @@ struct Index {
       });
     }
     .width('100%')
-    .height(40)
+    .height(fh(40, this.fontScale))
     .padding({ left: 12, right: 12 })
   }
 
@@ -2393,20 +2396,20 @@ struct Index {
         .borderRadius(6)
         .border({
           width: 1.5,
-          color: this.hideAmount ? $r('app.color.accent_orange') : $r('app.color.text_primary')
+          color: this.hideAmount ? accentOf(this.themeAccent) : $r('app.color.text_primary')
         });
       if (this.hideAmount) {
         Row()
           .width(4)
           .height(4)
           .borderRadius(2)
-          .backgroundColor($r('app.color.accent_orange'));
+          .backgroundColor(accentOf(this.themeAccent));
         // 斜线压在眼眶与瞳孔之上，表示金额已遮蔽
         Row()
           .width(21)
           .height(1.6)
           .borderRadius(1)
-          .backgroundColor($r('app.color.accent_orange'))
+          .backgroundColor(accentOf(this.themeAccent))
           .rotate({ angle: 45 });
       } else {
         Row()
@@ -2488,21 +2491,21 @@ struct Index {
   buildFilterSubtotal() {
     Row() {
       Text(`共 ${this.filterSubtotal.count} 条`)
-        .fontSize(12)
+        .fontSize(fs(12, this.fontScale))
         .fontColor($r('app.color.text_secondary'));
       Blank();
       Text('支出 ')
-        .fontSize(12)
+        .fontSize(fs(12, this.fontScale))
         .fontColor($r('app.color.text_secondary'));
       Text(this.hideAmount ? '¥ ****' : '¥' + this.formatAmount(this.filterSubtotal.expense))
-        .fontSize(12)
+        .fontSize(fs(12, this.fontScale))
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.expense_red'));
       Text('  收入 ')
-        .fontSize(12)
+        .fontSize(fs(12, this.fontScale))
         .fontColor($r('app.color.text_secondary'));
       Text(this.hideAmount ? '¥ ****' : '¥' + this.formatAmount(this.filterSubtotal.income))
-        .fontSize(12)
+        .fontSize(fs(12, this.fontScale))
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.income_green'));
     }
@@ -2518,13 +2521,13 @@ struct Index {
       if (this.filterCategory.length > 0) {
         Row() {
           Text(`🔍 统计下钻：${this.drillDownLabel()}`)
-            .fontSize(13)
-            .fontColor($r('app.color.accent_orange'))
+            .fontSize(fs(13, this.fontScale))
+            .fontColor(accentOf(this.themeAccent))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1);
           Text('清除 ✕')
-            .fontSize(13)
+            .fontSize(fs(13, this.fontScale))
             .fontColor($r('app.color.text_secondary'))
             .padding({ left: 10, right: 10, top: 8, bottom: 8 })
             .borderRadius(12)
@@ -2538,8 +2541,8 @@ struct Index {
       // 关键词搜索
       TextInput({ text: this.searchText, placeholder: '搜索内容：金额 / 项目 / 明细 / 备注' })
         .width('100%')
-        .height(44)
-        .fontSize(14)
+        .height(fh(44, this.fontScale))
+        .fontSize(fs(14, this.fontScale))
         .backgroundColor($r('app.color.surface_secondary'))
         .borderRadius(20)
         .padding({ left: 16, right: 16 })
@@ -2561,18 +2564,20 @@ struct Index {
           }, 250);
         });
 
-      // 第一行筛选：年 / 月 / 日 + 收支类型
+      // 第一行筛选：年 / 月 / 日 独占一行（v23：原与收支/重置挤一行，
+      // 每格只剩约 70vp，「全部年/全部月/全部日」被截成「全..」分不清；
+      // 独占一行后每格约 105vp，年月日完整展示）
       // 关键：Select 按钮文字由 value() 决定，selected() 只控制展开菜单的高亮。
       // value 与 selected 都用 $$ 双向绑定状态变量，外部（下钻/联动清空）改状态即可反显。
       Row() {
         Select(this.yearLabels.map((label: string): SelectOption => ({ value: label })))
           .selected($$this.yearSelectedIndex)
           .value($$this.yearValue)
-          .font({ size: 12 })
+          .font({ size: fs(12, this.fontScale) })
           .fontColor($r('app.color.text_primary'))
           .backgroundColor($r('app.color.surface_secondary'))
           .layoutWeight(1)
-          .height(40)
+          .height(fh(40, this.fontScale))
           .onSelect((index: number) => { this.onFilterYearSelected(index); });
 
         Blank().width(4);
@@ -2580,11 +2585,11 @@ struct Index {
         Select(this.monthLabels.map((label: string): SelectOption => ({ value: label })))
           .selected($$this.monthSelectedIndex)
           .value($$this.monthValue)
-          .font({ size: 12 })
+          .font({ size: fs(12, this.fontScale) })
           .fontColor($r('app.color.text_primary'))
           .backgroundColor($r('app.color.surface_secondary'))
           .layoutWeight(1)
-          .height(40)
+          .height(fh(40, this.fontScale))
           .onSelect((index: number) => { this.onFilterMonthSelected(index); });
 
         Blank().width(4);
@@ -2592,23 +2597,28 @@ struct Index {
         Select(this.dayLabels.map((label: string): SelectOption => ({ value: label })))
           .selected($$this.daySelectedIndex)
           .value($$this.dayValue)
-          .font({ size: 12 })
+          .font({ size: fs(12, this.fontScale) })
           .fontColor($r('app.color.text_primary'))
           .backgroundColor($r('app.color.surface_secondary'))
           .layoutWeight(1)
-          .height(40)
+          .height(fh(40, this.fontScale))
           .onSelect((index: number) => { this.onFilterDaySelected(index); });
 
-        Blank().width(6);
+      }
+      .width('100%')
+      .margin({ top: 8 });
+
+      // 第二行：收支类型 + 重置
+      Row() {
 
         Select([{ value: '全部收支' }, { value: '仅支出' }, { value: '仅收入' }])
           .selected($$this.typeSelectedIndex)
           .value($$this.typeValue)
-          .font({ size: 13 })
+          .font({ size: fs(13, this.fontScale) })
           .fontColor($r('app.color.text_primary'))
           .backgroundColor($r('app.color.surface_secondary'))
-          .width(96)
-          .height(40)
+          .layoutWeight(1)
+          .height(fh(40, this.fontScale))
           .onSelect((index: number) => {
             this.clearDrillDownMarker();
             this.filterType = index === 1 ? 'expense' : (index === 2 ? 'income' : '');
@@ -2619,33 +2629,33 @@ struct Index {
         Blank().width(8);
 
         Text('重置')
-          .fontSize(13)
+          .fontSize(fs(13, this.fontScale))
           .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.accent_orange'))
+          .fontColor(accentOf(this.themeAccent))
           .padding({ left: 12, right: 12, top: 10, bottom: 10 })
           .onClick(() => { this.clearAllFilters(); });
       }
       .width('100%')
       .margin({ top: 8 });
 
-      // 第二行：项目 + 明细 多选筛选框（并排一行，均支持多选，选项目后明细选项联动）
+      // 第三行：项目 + 明细 多选筛选框（并排一行，均支持多选，选项目后明细选项联动）
       Row() {
         // 项目多选框
         Row() {
           Text(this.projectSummary)
-            .fontSize(13)
+            .fontSize(fs(13, this.fontScale))
             .fontColor(this.filterProjects.length > 0 ?
-              $r('app.color.accent_orange') : $r('app.color.text_primary'))
+              accentOf(this.themeAccent) : $r('app.color.text_primary'))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1);
           Text('▾')
-            .fontSize(12)
+            .fontSize(fs(12, this.fontScale))
             .fontColor($r('app.color.text_secondary'))
             .margin({ left: 4 });
         }
         .layoutWeight(1)
-        .height(40)
+        .height(fh(40, this.fontScale))
         .padding({ left: 12, right: 10 })
         .backgroundColor($r('app.color.surface_secondary'))
         .borderRadius(12)
@@ -2656,19 +2666,19 @@ struct Index {
         // 明细多选框（选项随项目联动）
         Row() {
           Text(this.detailSummary)
-            .fontSize(13)
+            .fontSize(fs(13, this.fontScale))
             .fontColor(this.filterDetails.length > 0 ?
-              $r('app.color.accent_orange') : $r('app.color.text_primary'))
+              accentOf(this.themeAccent) : $r('app.color.text_primary'))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1);
           Text('▾')
-            .fontSize(12)
+            .fontSize(fs(12, this.fontScale))
             .fontColor($r('app.color.text_secondary'))
             .margin({ left: 4 });
         }
         .layoutWeight(1)
-        .height(40)
+        .height(fh(40, this.fontScale))
         .padding({ left: 12, right: 10 })
         .backgroundColor($r('app.color.surface_secondary'))
         .borderRadius(12)
@@ -3117,11 +3127,11 @@ struct Index {
       // aurora 底色：紫墨 -> 深墨（有预算时卡片加高 40，给预算进度条留位置）
       Column()
         .width('100%')
-        .height(this.showBudgetRow() ? HERO_CARD_HEIGHT + 40 : HERO_CARD_HEIGHT)
+        .height(fh(this.showBudgetRow() ? HERO_CARD_HEIGHT + 40 : HERO_CARD_HEIGHT, this.fontScale))
         .borderRadius(RADIUS_CARD_LARGE)
         .linearGradient({
           direction: GradientDirection.RightBottom,
-          colors: [[$r('app.color.dark_card_gradient_start'), 0], [$r('app.color.dark_card_background'), 0.6], ['#12121F', 1]]
+          colors: [[accentDeepOf(this.themeAccent), 0], [$r('app.color.dark_card_background'), 0.6], ['#12121F', 1]]
         });
 
       // 柔光晕（纯色块 + 低透明度，无需新资源；API 20 安全）
@@ -3129,21 +3139,21 @@ struct Index {
         .width(200)
         .height(200)
         .borderRadius(100)
-        .backgroundColor($r('app.color.hero_glow_violet'))
+        .backgroundColor(accent2Of(this.themeAccent))
         .opacity(0.35)
         .position({ x: 200, y: -80 });
       Row()
         .width(160)
         .height(160)
         .borderRadius(80)
-        .backgroundColor($r('app.color.hero_glow_blue'))
+        .backgroundColor(accent2Of(this.themeAccent))
         .opacity(0.28)
         .position({ x: -60, y: 120 });
       Row()
         .width(120)
         .height(120)
         .borderRadius(60)
-        .backgroundColor($r('app.color.hero_glow_orange'))
+        .backgroundColor(accentOf(this.themeAccent))
         .opacity(0.22)
         .position({ x: 260, y: 110 });
 
@@ -3151,12 +3161,12 @@ struct Index {
         // v8：月份 + 左右箭头 + 眼睛已抽到卡片下方的控制行，这里只剩结余/收入/支出/预算
         // 中间：结余大字（放大为主视觉）
         Text('结余')
-          .fontSize(13)
+          .fontSize(fs(13, this.fontScale))
           .fontColor($r('app.color.text_on_dark_secondary'))
           .width('100%')
           .margin({ bottom: 2 });
         Text(this.hideAmount ? '¥ ****' : '¥' + this.formatAmount(this.animBalance))
-          .fontSize(34)
+          .fontSize(fs(34, this.fontScale))
           .minFontSize(22)
           .maxFontSize(34)
           .maxLines(1)
@@ -3171,11 +3181,11 @@ struct Index {
           Column() {
             Row() {
               Row().width(8).height(8).borderRadius(4).backgroundColor($r('app.color.income_green'));
-              Text('收入').fontSize(12).fontColor($r('app.color.text_on_dark_secondary')).margin({ left: 6 });
+              Text('收入').fontSize(fs(12, this.fontScale)).fontColor($r('app.color.text_on_dark_secondary')).margin({ left: 6 });
             }
             .margin({ bottom: 3 });
             Text(this.hideAmount ? '****' : this.formatAmount(this.animIncome))
-              .fontSize(16).minFontSize(11).maxFontSize(16).maxLines(1)
+              .fontSize(fs(16, this.fontScale)).minFontSize(11).maxFontSize(16).maxLines(1)
               .fontWeight(FontWeight.Bold).fontColor($r('app.color.income_green'));
           }
           .layoutWeight(1)
@@ -3188,11 +3198,11 @@ struct Index {
           Column() {
             Row() {
               Row().width(8).height(8).borderRadius(4).backgroundColor($r('app.color.expense_red'));
-              Text('支出').fontSize(12).fontColor($r('app.color.text_on_dark_secondary')).margin({ left: 6 });
+              Text('支出').fontSize(fs(12, this.fontScale)).fontColor($r('app.color.text_on_dark_secondary')).margin({ left: 6 });
             }
             .margin({ bottom: 3 });
             Text(this.hideAmount ? '****' : this.formatAmount(this.animExpense))
-              .fontSize(16).minFontSize(11).maxFontSize(16).maxLines(1)
+              .fontSize(fs(16, this.fontScale)).minFontSize(11).maxFontSize(16).maxLines(1)
               .fontWeight(FontWeight.Bold).fontColor($r('app.color.expense_red'));
           }
           .layoutWeight(1)
@@ -3210,7 +3220,7 @@ struct Index {
         if (this.showBudgetRow()) {
           Column() {
             Text(`本月预算 ¥${this.hideAmount ? '****' : this.formatAmount(this.monthlyBudget)} · 已用 ${this.budgetUsedPct()}% / 剩余 ¥${this.hideAmount ? '****' : this.formatAmount(this.budgetRemain())}`)
-              .fontSize(11)
+              .fontSize(fs(11, this.fontScale))
               .fontColor($r('app.color.text_on_dark_secondary'))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -3233,7 +3243,7 @@ struct Index {
         }
       }
       .width('100%')
-      .height(this.showBudgetRow() ? HERO_CARD_HEIGHT + 40 : HERO_CARD_HEIGHT)
+      .height(fh(this.showBudgetRow() ? HERO_CARD_HEIGHT + 40 : HERO_CARD_HEIGHT, this.fontScale))
       .padding({ left: 20, right: 20, top: 12, bottom: 10 });
     }
     .width('100%')
@@ -3248,21 +3258,32 @@ struct Index {
   buildGroupHeader(label: string, datePart: string) {
     Row() {
       Text(label)
-        .fontSize(13)
+        .fontSize(fs(13, this.fontScale))
         .fontColor(datePart === this.selectedDate ?
-          $r('app.color.accent_orange') : $r('app.color.text_secondary'))
+          accentOf(this.themeAccent) : $r('app.color.text_secondary'))
         .fontWeight(datePart === this.selectedDate ? FontWeight.Bold : FontWeight.Medium);
       if (datePart === this.selectedDate) {
         Text('📍 已定位')
-          .fontSize(11)
-          .fontColor($r('app.color.accent_orange'))
+          .fontSize(fs(11, this.fontScale))
+          .fontColor(accentOf(this.themeAccent))
           .margin({ left: 8 });
+        Blank();
+        // v23：已定位提示行最右侧直接回到今天（语义同日历弹窗底部按钮：
+        // 清搜索/筛选/锚点、结余框回本月、列表回顶），免得再开日历找入口
+        Text('回到今天')
+          .fontSize(fs(12, this.fontScale))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Color.White)
+          .backgroundColor(accentOf(this.themeAccent))
+          .borderRadius(14)
+          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+          .onClick(() => { this.resetToToday(); });
       }
     }
     .width('100%')
     .padding({ left: 20, right: 20, top: 16, bottom: 8 })
     .backgroundColor(datePart === this.selectedDate ?
-      $r('app.color.category_bg_selected') : Color.Transparent)
+      accentSoftOf(this.themeAccent) : Color.Transparent)
   }
 
   /** 单条记录卡（v5）：每条记录一张独立浮卡，内容层级保持原样 */
@@ -3271,7 +3292,7 @@ struct Index {
     Row() {
       Stack() {
         Text(getCategoryIcon(record.category, record.type))
-          .fontSize(18);
+          .fontSize(fs(18, this.fontScale));
       }
       .width(RECORD_CARD_ICON_SIZE)
       .height(RECORD_CARD_ICON_SIZE)
@@ -3284,7 +3305,7 @@ struct Index {
 
       Column() {
         Text(categoryLabel(record.category))
-          .fontSize(15)
+          .fontSize(fs(15, this.fontScale))
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_primary'));
         if (record.note || (record.detail !== undefined && record.detail !== null && record.detail.length > 0)) {
@@ -3292,9 +3313,9 @@ struct Index {
             // 明细在前：带底色胶囊框，用服务端下发的明细色兜底
             if (record.detail !== undefined && record.detail !== null && record.detail.length > 0) {
               Text(record.detail)
-                .fontSize(10)
+                .fontSize(fs(10, this.fontScale))
                 .fontColor(this.detailChipColor(record.detail))
-                .backgroundColor($r('app.color.category_bg_selected'))
+                .backgroundColor(accentSoftOf(this.themeAccent))
                 .borderRadius(8)
                 .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                 .maxLines(1)
@@ -3304,7 +3325,7 @@ struct Index {
             // 备注在后
             if (record.note) {
               Text(record.note)
-                .fontSize(12)
+                .fontSize(fs(12, this.fontScale))
                 .fontColor($r('app.color.text_secondary'))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -3321,19 +3342,19 @@ struct Index {
 
       Text(this.hideAmount ? '¥ ****' :
         `${record.type === 'expense' ? '-' : '+'}¥${record.amount.toFixed(2)}`)
-        .fontSize(17)
+        .fontSize(fs(17, this.fontScale))
         .fontWeight(FontWeight.Bold)
         .fontColor(record.type === 'expense' ?
           $r('app.color.expense_red') :
           $r('app.color.income_green'));
       // 轻提示可点进详情（Record.date 里本就有 "HH:mm"，这里不新增时间字段）
       Text('›')
-        .fontSize(16)
+        .fontSize(fs(16, this.fontScale))
         .fontColor($r('app.color.arrow_chevron'))
         .margin({ left: 6 });
     }
     .width('100%')
-    .height(RECORD_CARD_HEIGHT)
+    .height(fh(RECORD_CARD_HEIGHT, this.fontScale))
     .padding({ left: 16, right: 16 })
     .alignItems(VerticalAlign.Center)
   }
@@ -3344,31 +3365,31 @@ struct Index {
     Column() {
       Stack() {
         Text(this.isFilterActive() ? '🔍' : '📋')
-          .fontSize(44);
+          .fontSize(fs(44, this.fontScale));
       }
       .width(88)
-      .height(88)
+      .height(fh(88, this.fontScale))
       .borderRadius(44)
       .backgroundColor($r('app.color.surface_secondary'))
       .margin({ bottom: 16 });
       Text(this.isFilterActive() ? '没有匹配的记录' : '暂无记录')
-        .fontSize(17)
+        .fontSize(fs(17, this.fontScale))
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.text_primary'))
         .margin({ bottom: 4 });
       Text(this.isFilterActive() ?
         '试试调整筛选条件，或换个关键词（金额、项目、明细、备注）' : '开始记下你的第一笔账吧')
-        .fontSize(14)
+        .fontSize(fs(14, this.fontScale))
         .fontColor($r('app.color.text_secondary'))
         .textAlign(TextAlign.Center);
       if (!this.isFilterActive()) {
         Button('＋ 记一笔')
-          .fontSize(15)
+          .fontSize(fs(15, this.fontScale))
           .fontWeight(FontWeight.Medium)
           .fontColor(Color.White)
-          .height(44)
+          .height(fh(44, this.fontScale))
           .padding({ left: 28, right: 28 })
-          .backgroundColor($r('app.color.accent_orange'))
+          .backgroundColor(accentOf(this.themeAccent))
           .attributeModifier(new GlassPrimary())
           .margin({ top: 20 })
           .onClick(() => {
@@ -3385,7 +3406,7 @@ struct Index {
   /** 明细胶囊文字色：优先服务端下发色，兜底主题橙 */
   private detailChipColor(detail: string): ResourceColor {
     const c: string | undefined = CategoryStore.getInstance().getDetailColor(detail);
-    return c !== undefined && c.length > 0 ? c : $r('app.color.accent_orange');
+    return c !== undefined && c.length > 0 ? c : accentOf(this.themeAccent);
   }
 
   /** 格式化金额（千分位）：统一走 AmountUtil，本类保留同名转发方便模板内调用 */
@@ -3399,6 +3420,8 @@ struct Index {
  */
 @CustomDialog
 struct AddRecordDialog {
+  @StorageLink('themeAccent') themeAccent: string = 'aurora';
+  @StorageLink('fontScale') fontScale: number = 1;
   controller: CustomDialogController;
   /** 打开时的 dataTick：驱动表单按最新分类/明细重读选项 */
   detailVersion: number = 0;
@@ -3461,6 +3484,8 @@ struct AddRecordDialog {
  */
 @CustomDialog
 struct DatePickDialog {
+  @StorageLink('themeAccent') themeAccent: string = 'aurora';
+  @StorageLink('fontScale') fontScale: number = 1;
   controller: CustomDialogController;
   months: RecordDayMonth[] = [];
   initialYear: number = 0;
@@ -3614,32 +3639,32 @@ struct DatePickDialog {
     // 每月消费格：支出为主数字，收入/结余小字；无记账灰显可点开空日历
     Column() {
       Text(`${month}月`)
-        .fontSize(15)
+        .fontSize(fs(15, this.fontScale))
         .fontWeight(month === this.curMonth ? FontWeight.Bold : FontWeight.Medium)
-        .fontColor(month === this.curMonth ? $r('app.color.accent_orange') :
+        .fontColor(month === this.curMonth ? accentOf(this.themeAccent) :
           $r('app.color.text_primary'))
         .maxLines(1);
       if (this.findMonth(this.monthKeyOf(this.curYear, month)) === undefined) {
         Text('无记录')
-          .fontSize(11)
+          .fontSize(fs(11, this.fontScale))
           .fontColor($r('app.color.text_secondary'))
           .margin({ top: 4 });
       } else if (this.hideAmount) {
         Text(`${this.findMonth(this.monthKeyOf(this.curYear, month))!.totalCount} 条`)
-          .fontSize(12)
+          .fontSize(fs(12, this.fontScale))
           .fontColor($r('app.color.text_secondary'))
           .margin({ top: 4 })
           .maxLines(1);
       } else {
         Text(`支 ${this.amountShort(this.findMonth(this.monthKeyOf(this.curYear, month))!.expense)}`)
-          .fontSize(13)
+          .fontSize(fs(13, this.fontScale))
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.expense_red'))
           .margin({ top: 3 })
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis });
         Text(`收 ${this.amountShort(this.findMonth(this.monthKeyOf(this.curYear, month))!.income)} · 余 ${this.amountShort(this.findMonth(this.monthKeyOf(this.curYear, month))!.income - this.findMonth(this.monthKeyOf(this.curYear, month))!.expense)}`)
-          .fontSize(10)
+          .fontSize(fs(10, this.fontScale))
           .fontColor($r('app.color.text_secondary'))
           .margin({ top: 2 })
           .maxLines(1)
@@ -3647,7 +3672,7 @@ struct DatePickDialog {
       }
     }
     .layoutWeight(1)
-    .height(72)
+    .height(fh(72, this.fontScale))
     .justifyContent(FlexAlign.Center)
     .borderRadius(12)
     .backgroundColor(month === this.curMonth ? $r('app.color.surface_secondary') :
@@ -3681,24 +3706,24 @@ struct DatePickDialog {
     Column() {
       if (day > 0) {
         Text(`${day}`)
-          .fontSize(14)
+          .fontSize(fs(14, this.fontScale))
           .fontWeight(this.isTodayCell(day) || this.isAnchorCell(day) ?
             FontWeight.Bold : FontWeight.Medium)
-          .fontColor(this.isAnchorCell(day) ? $r('app.color.accent_orange') :
+          .fontColor(this.isAnchorCell(day) ? accentOf(this.themeAccent) :
             (this.isWeekendCell(day) ? $r('app.color.text_secondary') :
               $r('app.color.text_primary')))
           .maxLines(1);
         if (this.findDay(day) !== undefined) {
           if (this.hideAmount) {
             Text(`${this.findDay(day)!.count}条`)
-              .fontSize(9)
+              .fontSize(fs(9, this.fontScale))
               .fontColor($r('app.color.text_secondary'))
               .margin({ top: 2 })
               .maxLines(1);
           } else {
             if (this.findDay(day)!.expense > 0) {
               Text(`-${this.amountShort(this.findDay(day)!.expense)}`)
-                .fontSize(10)
+                .fontSize(fs(10, this.fontScale))
                 .fontColor($r('app.color.expense_red'))
                 .margin({ top: 2 })
                 .maxLines(1)
@@ -3706,7 +3731,7 @@ struct DatePickDialog {
             }
             if (this.findDay(day)!.income > 0) {
               Text(`+${this.amountShort(this.findDay(day)!.income)}`)
-                .fontSize(9)
+                .fontSize(fs(9, this.fontScale))
                 .fontColor($r('app.color.income_green'))
                 .margin({ top: 1 })
                 .maxLines(1)
@@ -3717,14 +3742,14 @@ struct DatePickDialog {
       }
     }
     .layoutWeight(1)
-    .height(54)
+    .height(fh(54, this.fontScale))
     .justifyContent(FlexAlign.Center)
     .borderRadius(10)
     .backgroundColor(day > 0 && this.isAnchorCell(day) ?
       $r('app.color.surface_secondary') : Color.Transparent)
     .border({
       width: day > 0 && this.isTodayCell(day) ? 1.5 : 0,
-      color: $r('app.color.accent_orange')
+      color: accentOf(this.themeAccent)
     })
     .onClick(() => {
       if (day <= 0) {
@@ -3795,26 +3820,26 @@ struct DatePickDialog {
       // 年份步进：‹ › 只在有记账的年份间跳
       Row() {
         Text('‹')
-          .fontSize(22)
+          .fontSize(fs(22, this.fontScale))
           .fontColor($r('app.color.text_primary'))
           .width(48)
-          .height(44)
+          .height(fh(44, this.fontScale))
           .textAlign(TextAlign.Center)
           .opacity(this.canStep(-1) ? 1 : 0.25)
           .onClick(() => {
             this.stepYear(-1);
           });
         Text(`${this.curYear}年`)
-          .fontSize(17)
+          .fontSize(fs(17, this.fontScale))
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
           .layoutWeight(1)
           .textAlign(TextAlign.Center);
         Text('›')
-          .fontSize(22)
+          .fontSize(fs(22, this.fontScale))
           .fontColor($r('app.color.text_primary'))
           .width(48)
-          .height(44)
+          .height(fh(44, this.fontScale))
           .textAlign(TextAlign.Center)
           .opacity(this.canStep(1) ? 1 : 0.25)
           .onClick(() => {
@@ -3826,7 +3851,7 @@ struct DatePickDialog {
       .alignItems(VerticalAlign.Center);
 
       Text(this.summaryText(this.yearIncome(), this.yearExpense()))
-        .fontSize(12)
+        .fontSize(fs(12, this.fontScale))
         .fontColor($r('app.color.text_secondary'))
         .width('100%')
         .textAlign(TextAlign.Center)
@@ -3870,26 +3895,26 @@ struct DatePickDialog {
       // 返回年度 + 当月标题 + 上下月步进（只在同年内，跨年回年度视图换年）
       Row() {
         Text('‹ 全年')
-          .fontSize(14)
-          .fontColor($r('app.color.accent_orange'))
+          .fontSize(fs(14, this.fontScale))
+          .fontColor(accentOf(this.themeAccent))
           .width(64)
-          .height(44)
+          .height(fh(44, this.fontScale))
           .textAlign(TextAlign.Start)
           .padding({ top: 12 })
           .onClick(() => {
             this.viewMode = 0;
           });
         Text(`${this.curYear}年${this.curMonth}月`)
-          .fontSize(17)
+          .fontSize(fs(17, this.fontScale))
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
           .layoutWeight(1)
           .textAlign(TextAlign.Center);
         Text('‹')
-          .fontSize(20)
+          .fontSize(fs(20, this.fontScale))
           .fontColor($r('app.color.text_primary'))
           .width(36)
-          .height(44)
+          .height(fh(44, this.fontScale))
           .textAlign(TextAlign.Center)
           .opacity(this.curMonth > 1 ? 1 : 0.25)
           .onClick(() => {
@@ -3898,10 +3923,10 @@ struct DatePickDialog {
             }
           });
         Text('›')
-          .fontSize(20)
+          .fontSize(fs(20, this.fontScale))
           .fontColor($r('app.color.text_primary'))
           .width(36)
-          .height(44)
+          .height(fh(44, this.fontScale))
           .textAlign(TextAlign.Center)
           .opacity(this.curMonth < 12 ? 1 : 0.25)
           .onClick(() => {
@@ -3919,7 +3944,7 @@ struct DatePickDialog {
         this.summaryText(
           this.findMonth(this.monthKeyOf(this.curYear, this.curMonth))!.income,
           this.findMonth(this.monthKeyOf(this.curYear, this.curMonth))!.expense))
-        .fontSize(12)
+        .fontSize(fs(12, this.fontScale))
         .fontColor($r('app.color.text_secondary'))
         .width('100%')
         .textAlign(TextAlign.Center)
@@ -3931,7 +3956,7 @@ struct DatePickDialog {
       Row() {
         ForEach(['一', '二', '三', '四', '五', '六', '日'], (label: string) => {
           Text(label)
-            .fontSize(12)
+            .fontSize(fs(12, this.fontScale))
             .fontColor($r('app.color.text_secondary'))
             .layoutWeight(1)
             .textAlign(TextAlign.Center);
@@ -3966,7 +3991,7 @@ struct DatePickDialog {
     Column() {
       Row() {
         Text('取消')
-          .fontSize(15)
+          .fontSize(fs(15, this.fontScale))
           .fontColor($r('app.color.text_secondary'))
           .layoutWeight(1)
           .textAlign(TextAlign.Start)
@@ -3979,7 +4004,7 @@ struct DatePickDialog {
             this.controller.close();
           });
         Text(this.viewMode === 0 ? '每月消费' : '日历')
-          .fontSize(17)
+          .fontSize(fs(17, this.fontScale))
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
           .layoutWeight(1)
@@ -3992,7 +4017,7 @@ struct DatePickDialog {
 
       if (this.months.length === 0) {
         Text('暂无记账记录')
-          .fontSize(14)
+          .fontSize(fs(14, this.fontScale))
           .fontColor($r('app.color.text_secondary'))
           .width('100%')
           .textAlign(TextAlign.Center)
@@ -4005,11 +4030,11 @@ struct DatePickDialog {
 
       // 回到今天：恢复初始状态（清筛选/搜索/日期锚点，结余框回当前月，列表回顶）
       Button('回到今天')
-        .fontSize(15)
-        .fontColor($r('app.color.accent_orange'))
+        .fontSize(fs(15, this.fontScale))
+        .fontColor(accentOf(this.themeAccent))
         .backgroundColor($r('app.color.surface_secondary'))
         .width('100%')
-        .height(48)
+        .height(fh(48, this.fontScale))
         .margin({ bottom: 16 })
         .attributeModifier(new GlassDialogGhost())
         .onClick(() => {
@@ -4035,6 +4060,8 @@ struct DatePickDialog {
  */
 @CustomDialog
 struct MultiSelectDialog {
+  @StorageLink('themeAccent') themeAccent: string = 'aurora';
+  @StorageLink('fontScale') fontScale: number = 1;
   controller: CustomDialogController;
   title: string = '';
   options: string[] = [];
@@ -4075,7 +4102,7 @@ struct MultiSelectDialog {
       // 标题栏
       Row() {
         Text('取消')
-          .fontSize(15)
+          .fontSize(fs(15, this.fontScale))
           .fontColor($r('app.color.text_secondary'))
           .width(56)
           .textAlign(TextAlign.Start)
@@ -4088,16 +4115,16 @@ struct MultiSelectDialog {
             this.controller.close();
           });
         Text(this.title)
-          .fontSize(17)
+          .fontSize(fs(17, this.fontScale))
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
           .layoutWeight(1)
           .textAlign(TextAlign.Center)
           .maxLines(1);
         Text('确定')
-          .fontSize(15)
+          .fontSize(fs(15, this.fontScale))
           .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.accent_orange'))
+          .fontColor(accentOf(this.themeAccent))
           .width(56)
           .textAlign(TextAlign.End)
           .padding({ top: 10, bottom: 10 })
@@ -4116,14 +4143,14 @@ struct MultiSelectDialog {
       // 全选 / 清空
       Row() {
         Text('全选')
-          .fontSize(13)
-          .fontColor($r('app.color.accent_orange'))
+          .fontSize(fs(13, this.fontScale))
+          .fontColor(accentOf(this.themeAccent))
           .padding({ left: 12, right: 12, top: 8, bottom: 8 })
           .borderRadius(16)
           .backgroundColor($r('app.color.surface_secondary'))
           .onClick(() => { this.picked = this.options.slice(); });
         Text('清空')
-          .fontSize(13)
+          .fontSize(fs(13, this.fontScale))
           .fontColor($r('app.color.text_secondary'))
           .padding({ left: 12, right: 12, top: 8, bottom: 8 })
           .borderRadius(16)
@@ -4132,7 +4159,7 @@ struct MultiSelectDialog {
           .onClick(() => { this.picked = []; });
         Blank();
         Text(`已选 ${this.picked.length}`)
-          .fontSize(12)
+          .fontSize(fs(12, this.fontScale))
           .fontColor($r('app.color.text_secondary'));
       }
       .width('100%')
@@ -4143,7 +4170,7 @@ struct MultiSelectDialog {
         Column() {
           if (this.options.length === 0) {
             Text('暂无可选项')
-              .fontSize(14)
+              .fontSize(fs(14, this.fontScale))
               .fontColor($r('app.color.text_secondary'))
               .width('100%')
               .textAlign(TextAlign.Center)
@@ -4153,10 +4180,10 @@ struct MultiSelectDialog {
               Row() {
                 Checkbox()
                   .select(this.picked.indexOf(option) >= 0)
-                  .selectedColor($r('app.color.accent_orange'))
+                  .selectedColor(accentOf(this.themeAccent))
                   .onChange((checked: boolean) => { this.toggle(option, checked); });
                 Text(option)
-                  .fontSize(15)
+                  .fontSize(fs(15, this.fontScale))
                   .fontColor($r('app.color.text_primary'))
                   .margin({ left: 10 })
                   .layoutWeight(1)

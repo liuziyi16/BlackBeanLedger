@@ -1,3 +1,4 @@
+import { accent2Of, accent2SoftOf, accentDeepOf, accentOf, accentSoftOf, fh, fs } from '../styles/AppTheme';
 /**
  * v20 同步进度卡（统一入口）：下拉深拉同步与本地新增/编辑/删除后的
  * 自动同步共用同一张浮动实体卡，替代 v17 的纯文字状态栏。
@@ -10,6 +11,8 @@
  */
 @Component
 export struct SyncProgressCard {
+  @StorageLink('themeAccent') themeAccent: string = 'aurora';
+  @StorageLink('fontScale') fontScale: number = 1;
   @Prop stage: number = 1;
   @Prop percent: number = 0;
   @Prop detail: string = '';
@@ -77,7 +80,7 @@ export struct SyncProgressCard {
       return $r('app.color.income_green');
     }
     if (step === this.stage) {
-      return $r('app.color.accent_violet');
+      return accent2Of(this.themeAccent);
     }
     return $r('app.color.progress_track');
   }
@@ -109,16 +112,16 @@ export struct SyncProgressCard {
       if (this.stage < 5) {
         Row()
           .width(34)
-          .height(34)
+          .height(fh(34, this.fontScale))
           .borderRadius(17)
-          .backgroundColor($r('app.color.accent_violet_soft'))
+          .backgroundColor(accent2SoftOf(this.themeAccent))
           .opacity(this.pulse ? 0.45 : 0.95)
           .scale({ x: this.pulse ? 1.12 : 0.92, y: this.pulse ? 1.12 : 0.92 })
           .animation({ duration: 850, curve: Curve.EaseInOut });
       } else {
         Row()
           .width(34)
-          .height(34)
+          .height(fh(34, this.fontScale))
           .borderRadius(17)
           .backgroundColor(this.stage === 5 ?
             $r('app.color.category_bg_income') : $r('app.color.category_bg_expense'));
@@ -147,7 +150,7 @@ export struct SyncProgressCard {
           .borderRadius(11)
           .linearGradient({
             direction: GradientDirection.RightBottom,
-            colors: [[$r('app.color.accent_violet'), 0], [$r('app.color.accent_blue'), 1]]
+            colors: [[accent2Of(this.themeAccent), 0], [accent2Of(this.themeAccent), 1]]
           });
         Row().width(7).height(2).borderRadius(1)
           .backgroundColor($r('app.color.text_on_dark'))
@@ -161,7 +164,7 @@ export struct SyncProgressCard {
       }
     }
     .width(38)
-    .height(38)
+    .height(fh(38, this.fontScale))
   }
 
   build() {
@@ -171,19 +174,19 @@ export struct SyncProgressCard {
         Column() {
           Row() {
             Text(this.stageTitle())
-              .fontSize(15)
+              .fontSize(fs(15, this.fontScale))
               .fontWeight(FontWeight.Bold)
               .fontColor($r('app.color.text_primary'))
               .maxLines(1);
             Blank();
             if (this.stage < 5) {
               Text(`${Math.round(this.percent)}%`)
-                .fontSize(13)
+                .fontSize(fs(13, this.fontScale))
                 .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.accent_violet'));
+                .fontColor(accent2Of(this.themeAccent));
             } else if (this.stage === 6) {
               Text('点按重试')
-                .fontSize(12)
+                .fontSize(fs(12, this.fontScale))
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('app.color.expense_red'))
                 .padding({ left: 10, right: 10, top: 4, bottom: 4 })
@@ -196,7 +199,7 @@ export struct SyncProgressCard {
 
           // 副文案：阶段说明 / 完成计数 / 失败原因（两行封顶，不撑高卡片）
           Text(this.detail.length > 0 ? this.detail : ' ')
-            .fontSize(12)
+            .fontSize(fs(12, this.fontScale))
             .fontColor($r('app.color.text_secondary'))
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -208,16 +211,16 @@ export struct SyncProgressCard {
             Row() {
               if (this.pushed > 0) {
                 Text(`↑ 已推送 ${this.pushed} 条`)
-                  .fontSize(11)
-                  .fontColor($r('app.color.accent_violet'))
+                  .fontSize(fs(11, this.fontScale))
+                  .fontColor(accent2Of(this.themeAccent))
                   .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                  .backgroundColor($r('app.color.accent_violet_soft'))
+                  .backgroundColor(accent2SoftOf(this.themeAccent))
                   .borderRadius(9);
               }
               if (this.pulled > 0) {
                 Text(`↓ 已拉取 ${this.pulled} 条`)
-                  .fontSize(11)
-                  .fontColor($r('app.color.accent_blue'))
+                  .fontSize(fs(11, this.fontScale))
+                  .fontColor(accent2Of(this.themeAccent))
                   .padding({ left: 8, right: 8, top: 3, bottom: 3 })
                   .backgroundColor($r('app.color.surface_secondary'))
                   .borderRadius(9)
@@ -248,7 +251,7 @@ export struct SyncProgressCard {
             .borderRadius(3)
             .linearGradient({
               direction: GradientDirection.RightBottom,
-              colors: [[$r('app.color.income_green'), 0], [$r('app.color.accent_blue'), 1]]
+              colors: [[$r('app.color.income_green'), 0], [accent2Of(this.themeAccent), 1]]
             })
             .animation({ duration: 420, curve: Curve.EaseOut });
         } else if (this.stage === 6) {
@@ -258,7 +261,7 @@ export struct SyncProgressCard {
             .borderRadius(3)
             .linearGradient({
               direction: GradientDirection.RightBottom,
-              colors: [[$r('app.color.expense_red'), 0], [$r('app.color.accent_orange'), 1]]
+              colors: [[$r('app.color.expense_red'), 0], [accentOf(this.themeAccent), 1]]
             })
             .animation({ duration: 420, curve: Curve.EaseOut });
         } else {
@@ -268,8 +271,8 @@ export struct SyncProgressCard {
             .borderRadius(3)
             .linearGradient({
               direction: GradientDirection.RightBottom,
-              colors: [[$r('app.color.accent_violet'), 0], [$r('app.color.accent_blue'), 0.65],
-                [$r('app.color.accent_orange'), 1]]
+              colors: [[accent2Of(this.themeAccent), 0], [accent2Of(this.themeAccent), 0.65],
+                [accentOf(this.themeAccent), 1]]
             })
             .animation({ duration: 420, curve: Curve.EaseOut });
         }
@@ -282,7 +285,7 @@ export struct SyncProgressCard {
         Blank();
         Text(this.stage === 5 ? '已与服务端一致' :
           (this.stage === 6 ? '本地数据已保存，不会丢失' : '连接 · 拉取 · 推送 · 合并'))
-          .fontSize(10)
+          .fontSize(fs(10, this.fontScale))
           .fontColor($r('app.color.text_light'));
       }
       .width('100%')
